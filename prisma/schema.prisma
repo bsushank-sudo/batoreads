@@ -1,0 +1,71 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Accounts: username + scrypt password hash only. No email, no personal data.
+// Each user's library is a set of Item rows (tiny text snapshots of manga the
+// user added — the covers/descriptions themselves always stream from the
+// public APIs, nothing is downloaded or stored here).
+model User {
+  id        Int      @id @default(autoincrement())
+  username  String   @unique
+  password  String
+  isAdmin   Boolean  @default(false)
+  tagline   String   @default("")
+  accent    String   @default("orange")
+  likes     Int      @default(0)
+  createdAt DateTime @default(now())
+  items     Item[]
+  gives     Like[]   @relation("LikeGiver")
+  receives  Like[]   @relation("LikeReceiver")
+}
+
+// A manga in a user's library. mangaId is the public-API id (MangaDex uuid,
+// "anilist:123", "kitsu:456"); title/cover/year are a tiny snapshot taken at
+// add time so shelves render instantly and survive upstream outages.
+model Item {
+  id      Int      @id @default(autoincrement())
+  userId  Int
+  mangaId String
+  title   String
+  cover   String?
+  year    Int?
+  mstatus String?
+  status  String // reading | planned | completed
+  rating  Int? // 0-10, null = unrated
+  addedAt DateTime @default(now())
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, mangaId])
+  @@index([userId])
+}
+
+// One user liking another user's shelf (the community ranking currency).
+model Like {
+  id         Int      @id @default(autoincrement())
+  giverId    Int
+  receiverId Int
+  createdAt  DateTime @default(now())
+  giver      User     @relation("LikeGiver", fields: [giverId], references: [id], onDelete: Cascade)
+  receiver   User     @relation("LikeReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([giverId, receiverId])
+  @@index([receiverId])
+}
+
+// The owner's site-wide banner announcement — a singleton: always row id 1.
+// Publishing upserts this row (replacing any previous message), so two active
+// announcements are structurally impossible; deleting it removes the banner
+// for everyone. No user relation: only isAdmin accounts can write it, so
+// authorship is implicit by design.
+model Announcement {
+  id        Int      @id @default(1)
+  message   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}

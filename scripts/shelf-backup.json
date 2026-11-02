@@ -1,0 +1,90 @@
+[
+ {
+  "id": "32600d3f-a43a-4f90-8a4e-c4e09f35c99b",
+  "title": "Last Game",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2F32600d3f-a43a-4f90-8a4e-c4e09f35c99b%2F8dffd748-e73d-4536-8e6e-fcd9ad0d762f.jpg.512.jpg",
+  "year": 2011,
+  "status": "completed",
+  "addedAt": "2026-11-01T10:32:20.061Z"
+ },
+ {
+  "id": "a50aa56e-2655-4404-8232-e4970ee63e27",
+  "title": "Rokudou no Onna-tachi",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2Fa50aa56e-2655-4404-8232-e4970ee63e27%2F902545ba-6463-42a8-afa0-b93db7260ca6.jpg.512.jpg",
+  "year": 2016,
+  "status": "completed",
+  "addedAt": "2026-11-01T10:33:20.060Z"
+ },
+ {
+  "id": "69edf637-4258-4540-9fd2-6fa6e53ca68c",
+  "title": "Stalker x Stalker",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2F69edf637-4258-4540-9fd2-6fa6e53ca68c%2Fa5f21af5-bdcb-4fb8-8451-abf99dba21d2.jpg.512.jpg",
+  "year": null,
+  "status": "ongoing",
+  "addedAt": "2026-11-01T10:35:20.058Z"
+ },
+ {
+  "id": "cbc1f05c-6ab9-42f6-b7fa-d0cfd24c92ae",
+  "title": "Mezameyo Otome",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2Fcbc1f05c-6ab9-42f6-b7fa-d0cfd24c92ae%2F453042f9-1742-4107-a4f8-e0791d563cff.jpg.512.jpg",
+  "year": 2026,
+  "status": "completed",
+  "addedAt": "2026-11-01T10:36:20.056Z"
+ },
+ {
+  "id": "e82ce4a8-4b7b-4ada-80ef-85efa33f38be",
+  "title": "Maou ga Inaka ni Totsuidara",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2Fe82ce4a8-4b7b-4ada-80ef-85efa33f38be%2Fab2b9c9a-c3e2-4e26-a0b0-cf0aa40ccdab.jpg.512.jpg",
+  "year": 2022,
+  "status": "completed",
+  "addedAt": "2026-11-01T10:37:20.055Z"
+ },
+ {
+  "id": "5294637b-2217-4df7-aa25-800a26500933",
+  "title": "Ano Ko wa Kishi",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2F5294637b-2217-4df7-aa25-800a26500933%2F9804b55f-f64f-4762-a5a4-8a95f73e312b.jpg.512.jpg",
+  "year": 2025,
+  "status": "ongoing",
+  "addedAt": "2026-11-01T10:38:20.052Z"
+ },
+ {
+  "id": "e84a966e-36b8-4522-a001-c225e8c3ef22",
+  "title": "Ittsumo Shiotaiou na Osananajimi dakedo, Ore ni Kataomoi shite iru no ga Barebare de Kawaii.",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2Fe84a966e-36b8-4522-a001-c225e8c3ef22%2Fd6b40134-6c8d-468b-bcb6-189560f4de64.jpg.512.jpg",
+  "year": 2021,
+  "status": "cancelled",
+  "addedAt": "2026-11-01T10:39:20.048Z"
+ },
+ {
+  "id": "8ae4d0f6-152a-4956-8664-4405758d26ae",
+  "title": "Asper Kanojo",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2F8ae4d0f6-152a-4956-8664-4405758d26ae%2Fc86b717a-2951-45a4-8195-34922b0bfff0.jpg.512.jpg",
+  "year": 2018,
+  "status": "completed",
+  "addedAt": "2026-11-01T10:40:20.046Z"
+ },
+ {
+  "id": "7a82d0ef-034e-427b-bf5c-ed7d08ddbd6b",
+  "title": "Shujinkou-sama no Imouto ni Aisareteiru kedo, Shikkari Yandere.",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2F7a82d0ef-034e-427b-bf5c-ed7d08ddbd6b%2Fa8825079-7a2a-4192-9b9c-f3e99d2ac36d.png.512.jpg",
+  "year": 2026,
+  "status": "ongoing",
+  "addedAt": "2026-11-01T10:41:20.039Z"
+ },
+ {
+  "id": "b47a9fc2-a3e3-4fb7-afa8-b50c9ced779d",
+  "title": "Mishiranu Joshikousei ni Kankensareta Mangaka no Hanashi",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2Fb47a9fc2-a3e3-4fb7-afa8-b50c9ced779d%2Fe02d884a-fbe6-4497-879d-5f93502e5f0b.jpg.512.jpg",
+  "year": 2021,
+  "status": "completed",
+  "addedAt": "2026-11-01T10:42:20.037Z"
+ },
+ {
+  "id": "b35489a5-15ec-465f-94b9-60e8a442b130",
+  "title": "Saneka no Yomeiri",
+  "cover": "/api/cover?url=https%3A%2F%2Fuploads.mangadex.org%2Fcovers%2Fb35489a5-15ec-465f-94b9-60e8a442b130%2F5e8c792e-60a1-4df3-a845-bdb23d128946.jpg.512.jpg",
+  "year": 2025,
+  "status": "completed",
+  "addedAt": "2026-11-01T11:56:49.381Z"
+ }
+]
