@@ -1,5 +1,87 @@
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
+import { clearSession, getSessionUser } from "@/lib/auth";
+import { ACCENT_KEYS, cleanItem, toItemDTO } from "@/lib/profiles";
+import { handle } from "@/lib/api";
 
-export async function GET() {
-  return NextResponse.json({ message: "Hello, world!" });
+// /api/me — the signed-in reader's own profile + library.
+// The device (localStorage) is the primary copy; this sync endpoint keeps a
+// public mirror so others can discover the shelf. DELETE wipes everything.
+
+export async function GET(req: Request) {
+  return handle(async () => {
+    const user = await getSessionUser(req);
+    if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+    const [full, items, likes] = await Promise.all([
+      db.user.findUnique({ where: { id: user.id } }),
+      db.item.findMany({ where: { userId: user.id }, orderBy: { addedAt: "desc" } }),
+      db.like.findMany({ where: { giverId: user.id }, include: { receiver: { select: { username: true } } } }),
+    ]);
+    if (!full) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+    return NextResponse.json({
+      profile: {
+        username: full.username, tagline: full.tagline, accent: full.accent,
+        isAdmin: full.isAdmin, likes: full.likes, joinedAt: full.createdAt.toISOString(),
+      },
+      items: items.map(toItemDTO),
+      liked: likes.map(l => l.receiver.username),
+    });
+  });
+}
+
+export async function PATCH(req: Request) {
+  return handle(async () => {
+    const user = await getSessionUser(req);
+    if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+    const body = await req.json().catch(() => ({}) as Record<string, unknown>);
+    const data: { tagline?: string; accent?: string } = {};
+    if (typeof body.tagline === "string") data.tagline = body.tagline.trim().slice(0, 90);
+    if (typeof body.accent === "string" && (ACCENT_KEYS as readonly string[]).includes(body.accent)) data.accent = body.accent;
+    await db.user.update({ where: { id: user.id }, data });
+    return NextResponse.json({ ok: true });
+  });
+}
+
+export async function PUT(req: Request) {
+  return handle(async () => {
+    const user = await getSessionUser(req);
+    if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+    const body = await req.json().catch(() => ({}) as Record<string, unknown>);
+    const raw = Array.isArray(body.items) ? body.items : null;
+    if (!raw) return NextResponse.json({ error: "items[] required" }, { status: 400 });
+    // clean + dedupe (last wins), cap at 500 — a full library is still just a
+    // few KB of text on the device and the same tiny mirror here.
+    const map = new Map<string, ReturnType<typeof cleanItem>>();
+    for (const r of raw.slice(0, 600)) {
+      const c = cleanItem(r);
+      if (c) map.set(c.id, c);
+    }
+    const items = [...map.values()].slice(0, 500);
+    await db.$transaction([
+      db.item.deleteMany({ where: { userId: user.id } }),
+      db.item.createMany({
+        data: items.map(i => ({
+          userId: user.id, mangaId: i.id, title: i.title, cover: i.cover, year: i.year,
+          mstatus: i.mstatus, status: i.status, rating: i.rating, addedAt: new Date(i.addedAt),
+        })),
+      }),
+    ]);
+    return NextResponse.json({ ok: true, count: items.length });
+  });
+}
+
+export async function DELETE(req: Request) {
+  return handle(async () => {
+    const user = await getSessionUser(req);
+    if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
+    // cascade removes items + likes given/received rows; fix the denormalised
+    // counters of anyone this user had liked, then wipe the account.
+    const given = await db.like.findMany({ where: { giverId: user.id }, select: { receiverId: true } });
+    await db.$transaction([
+      ...given.map(g => db.user.update({ where: { id: g.receiverId }, data: { likes: { decrement: 1 } } })),
+      db.user.delete({ where: { id: user.id } }),
+    ]);
+    await clearSession();
+    return NextResponse.json({ ok: true });
+  });
 }

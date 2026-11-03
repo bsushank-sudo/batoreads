@@ -20,8 +20,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { api, fromDTO, LEGACY_KEY, LIB_KEY, LIKED_KEY, TOKEN_KEY } from "@/components/app/api";
-import { AppProvider, useApp, type AppState, type SyncState } from "@/components/app/ctx";
+import { api, fromDTO, norm, sameTitle, LEGACY_KEY, LIB_KEY, LIKED_KEY, TOKEN_KEY } from "@/components/app/api";
+import { AppProvider, useApp, type AppState, type ImportEntry, type SyncState } from "@/components/app/ctx";
 import { AuthDialog } from "@/components/app/auth";
 import { AnnounceDialog, AnnouncementBanner } from "@/components/app/announce";
 import { AddDialog } from "@/components/app/add";
@@ -33,6 +33,7 @@ import { RankingsView } from "@/components/app/leaderboard";
 import { ProfileView } from "@/components/app/profile";
 import { MyLibraryView } from "@/components/app/mylib";
 import { DownloadsBar } from "@/components/app/downloads";
+import { BackToTop } from "@/components/app/bits";
 import { listMeta, type Announcement, type LibItem, type ListKey, type SearchCard, type ShelfOwner, type User, type View } from "@/components/app/types";
 
 type CardSnap = Pick<SearchCard, "id" | "title" | "cover" | "year" | "status">;
@@ -42,6 +43,30 @@ type ShelfResponse = {
   items: ItemDTO[];
   stats: { readers: number; tracked: number; likes: number };
 };
+
+// ------------------------------------------------- hash ↔ state (no routes)
+// The whole app lives on "/", so view changes used to leave no history — the
+// browser Back button exited the site. Instead, every view/dialog state gets
+// a hash: #home | #discover | #rankings | #mylib | #profile/<user> | #m/<id>
+// (manga detail) | #add. UI navigation pushes; popstate applies. Dialogs
+// pushed by us close via history.back() (their entry sits above a view entry,
+// and pushState already truncated any forward junk); deep-linked dialog hashes
+// replaceState to a view hash on close so Back never strands the user.
+const viewHash = (v: View): string =>
+  v.name === "profile" ? `#profile/${encodeURIComponent(v.username)}` : `#${v.name}`;
+
+const hashToView = (h: string): View => {
+  const s = h.replace(/^#/, "");
+  if (s.startsWith("profile/")) {
+    const username = decodeURIComponent(s.slice("profile/".length));
+    return username ? { name: "profile", username, from: "discover" } : { name: "discover" };
+  }
+  if (s === "discover" || s === "rankings" || s === "mylib") return { name: s } as View;
+  return { name: "home" }; // "", "#home" or anything unknown
+};
+
+const DETAIL_RE = /^#m\/(.+)$/;
+type HistState = { br?: number; dlg?: number } | null;
 
 const NAV = [
   { name: "home", label: "The Shelf", short: "Shelf", icon: BookOpen },
@@ -191,6 +216,7 @@ export default function Home() {
   const [syncState, setSyncState] = useState<SyncState>("idle");
   // dialogs
   const [addOpen, setAddOpen] = useState(false);
+  const [addPrefill, setAddPrefill] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [detail, setDetail] = useState<{ id: string; snap?: LibItem | null } | null>(null);
   // owner announcement banner (fetched once per page load; guests included)
@@ -202,13 +228,131 @@ export default function Home() {
   const myRef = useRef<LibItem[]>([]);
   const likedRef = useRef<Set<string>>(new Set());
   const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const viewRef = useRef<View>(view);
+  const addOpenRef = useRef(false);
+  const suppressDialogClose = useRef(false);
   useEffect(() => { userRef.current = user; }, [user]);
   useEffect(() => { myRef.current = my; }, [my]);
   useEffect(() => { likedRef.current = liked; }, [liked]);
+  useEffect(() => { addOpenRef.current = addOpen; }, [addOpen]);
+
+  /** history.pushState wrapped: marks entries we created so Back-from-dialog
+   *  knows when it can safely go back, and survives sandboxed previews where
+   *  pushState can throw (the app works, just without history entries). */
+  const pushHash = useCallback((hash: string, dialog = false) => {
+    try { history.pushState({ br: 1, ...(dialog ? { dlg: 1 } : {}) }, "", hash); } catch { /* ignore */ }
+  }, []);
 
   const setView = useCallback((v: View) => {
-    setViewRaw(v);
+    const cur = viewRef.current;
+    const same = cur.name === v.name && (v.name !== "profile" || cur.name !== "profile" || cur.username === v.username);
+    if (!same) {
+      viewRef.current = v;
+      setViewRaw(v);
+      pushHash(viewHash(v));
+    }
     window.scrollTo({ top: 0 });
+  }, [pushHash]);
+
+  const openProfile = useCallback((username: string) => {
+    const cur = viewRef.current;
+    if (cur.name === "profile" && cur.username === username) return; // already there
+    const v: View = {
+      name: "profile",
+      username,
+      from: cur.name === "profile" ? cur.from : (cur.name === "home" || cur.name === "discover" || cur.name === "rankings" || cur.name === "mylib" ? cur.name : "discover"),
+    };
+    viewRef.current = v;
+    setViewRaw(v);
+    pushHash(viewHash(v));
+    window.scrollTo({ top: 0 });
+  }, [pushHash]);
+
+  /** In-app "back" for the profile view's return button: if the current
+   *  history entry is ours (in-app navigation pushed it), Back should return
+   *  the way the user came; a deep-linked entry has no in-app history, so fall
+   *  back to the view the link was opened from. */
+  const goBackOr = useCallback((fallback: View) => {
+    if ((history.state as HistState)?.br) history.back();
+    else setView(fallback);
+  }, [setView]);
+
+  /** Detail dialog close, history-aware: our pushed entry → history.back()
+   *  (popstate applies the close); deep-linked entry → strip it in place so
+   *  Back afterwards still leaves the app the way the user arrived. */
+  const closeDialogEntry = useCallback((rawClose: () => void) => {
+    if ((history.state as HistState)?.dlg) {
+      // This programmatic back() is a dialog closing, not the user navigating
+      // away — the popstate it triggers must not clobber a hash-less dialog
+      // the caller opens right after (guest “Sign in” closes Add → opens Auth).
+      suppressDialogClose.current = true;
+      history.back();
+    } else {
+      rawClose();
+      try { history.replaceState(history.state, "", viewHash(viewRef.current)); } catch { /* ignore */ }
+    }
+  }, []);
+
+  const openDetail = useCallback((sel: { id: string; snap?: LibItem | null } | null) => {
+    if (sel) {
+      setDetail(sel);
+      pushHash(`#m/${encodeURIComponent(sel.id)}`, true);
+    } else {
+      closeDialogEntry(() => setDetail(null));
+    }
+  }, [pushHash, closeDialogEntry]);
+
+  /** Add-dialog open/close with the same history treatment. */
+  const setAddOpenNav = useCallback((o: boolean) => {
+    if (o === addOpenRef.current) return;
+    if (o) {
+      setAddOpen(true);
+      pushHash("#add", true);
+    } else {
+      closeDialogEntry(() => setAddOpen(false));
+    }
+  }, [pushHash, closeDialogEntry]);
+
+  /** openAdd(q) — opens the dialog, optionally with the shelf-search hand-off
+   *  query pre-filled and searched immediately. */
+  const openAdd = useCallback((q?: string) => {
+    setAddPrefill(q ?? "");
+    setAddOpenNav(true);
+  }, [setAddOpenNav]);
+
+  // Deep-link on load + Back/Forward. Runs before `booted` flips, so a
+  // shared #profile/x link renders the right view immediately; popstate
+  // applies the hash (hash-less dialogs never survive a history move).
+  useEffect(() => {
+    const applyHash = () => {
+      const hash = window.location.hash;
+      const dm = hash.match(DETAIL_RE);
+      // A dialog-close back() is not a navigation: keep hash-less dialogs
+      // (auth/import) that were opened right after the close, e.g. the guest
+      // sign-in hand-off from the Add dialog. A real user Back still resets them.
+      if (suppressDialogClose.current) suppressDialogClose.current = false;
+      else {
+        setAuthOpen(false);
+        setImportOpen(false);
+        setAnnOpen(false);
+      }
+      if (dm) {
+        setDetail({ id: decodeURIComponent(dm[1]) });
+        return;
+      }
+      setDetail(null);
+      if (hash === "#add") {
+        setAddOpen(true);
+        return;
+      }
+      setAddOpen(false);
+      const v = hashToView(hash);
+      viewRef.current = v;
+      setViewRaw(v);
+    };
+    applyHash(); // deep-link, applied without pushing anything
+    window.addEventListener("popstate", applyHash);
+    return () => window.removeEventListener("popstate", applyHash);
   }, []);
 
   // ------------------------------------------------------------ announcement
@@ -220,17 +364,6 @@ export default function Home() {
       })
       .catch(() => { /* no banner on failure — the site works without it */ });
   }, []);
-
-  const openProfile = useCallback((username: string) => {
-    setViewRaw(v => ({
-      name: "profile",
-      username,
-      from: v.name === "profile" ? v.from : (v.name === "home" || v.name === "discover" || v.name === "rankings" || v.name === "mylib" ? v.name : "discover"),
-    }));
-    window.scrollTo({ top: 0 });
-  }, []);
-
-  const openDetail = useCallback((sel: { id: string; snap?: LibItem | null } | null) => setDetail(sel), []);
 
   // ------------------------------------------------------------------ shelf
   const loadShelf = useCallback(() => {
@@ -283,6 +416,14 @@ export default function Home() {
     }
   }, [scheduleSync, loadShelf]);
 
+  /** Find an existing entry for a card by id first, then by normalised title
+   *  (+ year when both sides know it) — the same manga can already sit on the
+   *  shelf under a different source's id (MangaDex vs AniList vs Kitsu).
+   *  Existing entries are updated in place, never duplicated; pre-existing
+   *  duplicates in someone's library are never auto-deleted. */
+  const findByCard = (prev: LibItem[], card: Pick<SearchCard, "id" | "title"> & { year?: number | null }) =>
+    prev.find(i => i.id === card.id) ?? prev.find(i => sameTitle(i, card));
+
   const addToMy = useCallback((card: CardSnap, status: ListKey = "reading", rating: number | null = null, silent = false): boolean => {
     const u = userRef.current;
     if (!u) {
@@ -293,10 +434,10 @@ export default function Home() {
       return false;
     }
     const prev = myRef.current;
-    const existing = prev.find(i => i.id === card.id);
+    const existing = findByCard(prev, card);
     let next: LibItem[];
     if (existing) {
-      next = prev.map(i => i.id === card.id ? { ...i, status, rating: rating ?? i.rating } : i);
+      next = prev.map(i => i === existing ? { ...i, status, rating: rating ?? i.rating } : i);
     } else {
       next = [{
         id: card.id, title: card.title, cover: card.cover, year: card.year ?? null,
@@ -312,11 +453,11 @@ export default function Home() {
     const u = userRef.current;
     if (!u) {
       setAuthOpen(true);
-      toast("Create a free account to build your list — no email needed.");
+      toast("Create a free account to build your shelf — no email needed.");
       return;
     }
     const prev = myRef.current;
-    const existing = prev.find(i => i.id === id);
+    const existing = findByCard(prev, { id, title: snap.title, year: snap.year ?? null });
     if (!existing) {
       if (!key) return;
       commit([{ id, title: snap.title, cover: snap.cover, year: snap.year ?? null, mstatus: snap.status ?? null, status: key, rating: null, addedAt: Date.now() }, ...prev]);
@@ -324,11 +465,11 @@ export default function Home() {
       return;
     }
     if (!key) {
-      commit(prev.filter(i => i.id !== id));
+      commit(prev.filter(i => i !== existing));
       toast("Removed from your shelf");
       return;
     }
-    commit(prev.map(i => i.id === id ? { ...i, status: key } : i));
+    commit(prev.map(i => i === existing ? { ...i, status: key } : i));
     toast.success(`Moved to ${listMeta(key).label}`);
   }, [commit]);
 
@@ -340,18 +481,59 @@ export default function Home() {
       return;
     }
     const prev = myRef.current;
-    const existing = prev.find(i => i.id === id);
+    const existing = findByCard(prev, { id, title: snap.title, year: snap.year ?? null });
     if (!existing) {
       if (rating == null) return;
       commit([{ id, title: snap.title, cover: snap.cover, year: snap.year ?? null, mstatus: snap.status ?? null, status: "reading", rating, addedAt: Date.now() }, ...prev]);
       return;
     }
-    commit(prev.map(i => i.id === id ? { ...i, rating } : i));
+    commit(prev.map(i => i === existing ? { ...i, rating } : i));
   }, [commit]);
 
   const removeFromMy = useCallback((id: string) => {
     commit(myRef.current.filter(i => i.id !== id));
     toast("Removed from your shelf");
+  }, [commit]);
+
+  // ------------------------------------------------------------- bulk import
+  /** Silent bulk merge used by the MAL import. Dedupes by id AND normalized
+   *  title — the same title can arrive under a different source's id (e.g.
+   *  a MangaDex match already on the shelf vs. a precise AniList match now),
+   *  and a re-import of the same file must not duplicate anything. Existing
+   *  entries keep their identity; only status/rating follow the import.
+   *  New entries preserve the export's order via staggered addedAt. */
+  const importMerge = useCallback((entries: ImportEntry[]) => {
+    const prev = myRef.current;
+    const next = [...prev];
+    const byId = new Map(next.map(i => [i.id, i] as const));
+    const byTitle = new Map(next.map(i => [norm(i.title), i] as const));
+    const stamp = Date.now();
+    let added = 0;
+    let updated = 0;
+    let fresh = 0; // new-entry counter for the addedAt stagger
+    for (const e of entries) {
+      const nt = norm(e.title);
+      if (!nt) continue;
+      const ex = byId.get(e.id) ?? byTitle.get(nt);
+      if (ex) {
+        const statusChanged = ex.status !== e.status;
+        const ratingChanged = e.rating != null && ex.rating !== e.rating;
+        if (statusChanged || ratingChanged) {
+          const idx = next.indexOf(ex);
+          next[idx] = { ...ex, status: e.status, rating: e.rating ?? ex.rating };
+          updated++;
+        }
+      } else {
+        const item: LibItem = { ...e, addedAt: stamp + (entries.length - fresh) };
+        fresh++;
+        next.push(item);
+        byId.set(item.id, item);
+        byTitle.set(nt, item);
+        added++;
+      }
+    }
+    if (added || updated) commit(next);
+    return { added, updated };
   }, [commit]);
 
   // ------------------------------------------------------- login restore
@@ -537,19 +719,21 @@ export default function Home() {
   const ctxValue: AppState = useMemo(() => ({
     user, setUser: setUserSync, booted, authOpen, setAuthOpen, initLibrary, logout, afterAccountDeleted,
     shelf, shelfOwner, shelfStats, shelfLoading, shelfError, loadShelf,
-    my, syncState, addToMy, setStatus, setRating, removeFromMy,
+    my, syncState, addToMy, setStatus, setRating, removeFromMy, importMerge,
     liked, likeToggle,
-    view, setView, openProfile,
-    addOpen, setAddOpen, importOpen, setImportOpen,
+    view, setView, openProfile, goBackOr,
+    addOpen, setAddOpen: setAddOpenNav, openAdd, addPrefill, setAddPrefill,
+    importOpen, setImportOpen,
     detail, openDetail,
     announcement, setAnnouncement, annOpen, setAnnOpen,
   }), [
     user, setUserSync, booted, authOpen, initLibrary, logout, afterAccountDeleted,
     shelf, shelfOwner, shelfStats, shelfLoading, shelfError, loadShelf,
-    my, syncState, addToMy, setStatus, setRating, removeFromMy,
+    my, syncState, addToMy, setStatus, setRating, removeFromMy, importMerge,
     liked, likeToggle,
-    view, setView, openProfile,
-    addOpen, importOpen, detail, openDetail,
+    view, setView, openProfile, goBackOr,
+    addOpen, setAddOpenNav, openAdd, addPrefill,
+    importOpen, detail, openDetail,
     announcement, annOpen,
   ]);
 
@@ -570,24 +754,69 @@ export default function Home() {
               <Loader2 className="size-5 animate-spin" /> Warming up the shelves…
             </div>
           ) : (
-            <>
+            <div key={view.name === "profile" ? `profile-${view.username}` : view.name} className="animate-in fade-in duration-300">
               {view.name === "home" && <HomeView />}
               {view.name === "discover" && <DiscoverView />}
               {view.name === "rankings" && <RankingsView />}
               {view.name === "mylib" && <MyLibraryView />}
               {view.name === "profile" && <ProfileView key={view.username} username={view.username} from={view.from} />}
-            </>
+            </div>
           )}
         </main>
 
+        {/* Footer — grouped so the (load-bearing) privacy line gets its own
+            quiet block instead of a wall of text; still pinned via mt-auto. */}
         <footer className="mt-auto border-t border-zinc-800/60 bg-zinc-950">
-          <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-1.5 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5 text-center text-xs text-zinc-500 sm:flex-row sm:text-left">
-            <p>BatoReads · curated by Oscar</p>
-            <p className="flex items-center justify-center gap-1.5">
-              <ShieldCheck className="size-3.5 text-emerald-400" />
-              No email, no trackers, no personal data — accounts &amp; lists live on your device; only your public shelf syncs so others can discover you. Delete your account and it&apos;s all gone.
-            </p>
-            <p>Manga data &amp; covers via the MangaDex, AniList &amp; Kitsu APIs (not affiliated)</p>
+          <div className="mx-auto max-w-7xl px-4 pt-8 pb-[max(1.5rem,calc(env(safe-area-inset-bottom)+1rem))]">
+            <div className="grid gap-7 text-sm sm:grid-cols-2 lg:grid-cols-3">
+              <div>
+                <button type="button" onClick={() => setView({ name: "home" })} className="flex items-center gap-2.5" aria-label="BatoReads home">
+                  <span className="grid size-7 place-items-center rounded-lg bg-orange-500/15 text-orange-400">
+                    <BookOpen className="size-3.5" />
+                  </span>
+                  <span className="text-base font-extrabold tracking-tight text-zinc-100">
+                    Bato<span className="text-orange-400">Reads</span>
+                  </span>
+                </button>
+                <p className="mt-2.5 max-w-xs text-xs leading-relaxed text-zinc-500">
+                  Hand-picked manga, worth your time — curated by Oscar, companion of{" "}
+                  <a href="https://instagram.com/batoreads" target="_blank" rel="noreferrer" className="font-medium text-orange-400 hover:underline">@batoreads</a>{" "}
+                  on Instagram.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">The fine print</h2>
+                <p className="mt-2.5 flex max-w-sm items-start gap-2 text-xs leading-relaxed text-zinc-500">
+                  <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-400" aria-hidden />
+                  <span>
+                    No email, no trackers, no personal data — accounts &amp; shelves live on your device; only your public shelf syncs so others can discover you. Delete your account and it&apos;s all gone.
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-col gap-4 sm:col-span-2 lg:col-span-1 lg:flex-row lg:justify-end lg:gap-10">
+                <div>
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">Explore</h2>
+                  <ul className="mt-2.5 space-y-1.5 text-xs">
+                    <li><button type="button" onClick={() => setView({ name: "discover" })} className="text-zinc-400 transition-colors hover:text-orange-300">Discover readers</button></li>
+                    <li><button type="button" onClick={() => setView({ name: "rankings" })} className="text-zinc-400 transition-colors hover:text-orange-300">Rankings</button></li>
+                    <li><button type="button" onClick={() => setView({ name: "mylib" })} className="text-zinc-400 transition-colors hover:text-orange-300">My shelf</button></li>
+                  </ul>
+                </div>
+                <div>
+                  <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">Manga data</h2>
+                  <p className="mt-2.5 max-w-[16rem] text-xs leading-relaxed text-zinc-500">
+                    Covers &amp; details stream live from the MangaDex, AniList &amp; Kitsu APIs (not affiliated). Nothing is downloaded or stored here.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="mt-7 flex flex-col items-center justify-between gap-1.5 border-t border-zinc-800/60 pt-4 text-center text-[11px] text-zinc-600 sm:flex-row sm:text-left">
+              <p>BatoReads · curated by Oscar</p>
+              <p className="flex items-center gap-1.5">
+                <span aria-hidden className="inline-block size-1 rounded-full bg-emerald-500/70" />
+                No email · no trackers · your data stays yours
+              </p>
+            </div>
           </div>
         </footer>
 
@@ -597,6 +826,7 @@ export default function Home() {
         <ImportDialog />
         <DetailDialog key={detail?.id ?? "closed"} />
         <MobileTabBar />
+        <BackToTop />
       </div>
     </AppProvider>
   );

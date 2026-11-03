@@ -21,7 +21,7 @@ function ListButtons({ id, snap, active }: { id: string; snap: Snap; active: Lis
   const touch = (key: ListKey | null) => {
     if (!user) {
       setAuthOpen(true);
-      toast("Create a free account to build your list — no email needed.");
+      toast("Create a free account to build your shelf — no email needed.");
       return;
     }
     setStatus(id, key, snap);
@@ -29,7 +29,7 @@ function ListButtons({ id, snap, active }: { id: string; snap: Snap; active: Lis
   return (
     <div className="mt-5 border-t border-zinc-800 pt-4">
       <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">
-        My list{!user && " · sign in to use"}
+        My shelf{!user && " · sign in to use"}
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         {LISTS.map(({ key, label, icon: Icon, cls }) => {
@@ -49,7 +49,7 @@ function ListButtons({ id, snap, active }: { id: string; snap: Snap; active: Lis
           );
         })}
       </div>
-      {!user && <p className="mt-2 text-xs text-zinc-500">Free account, no email — your list is saved on this device.</p>}
+      {!user && <p className="mt-2 text-xs text-zinc-500">Free account, no email — your shelf is saved on this device.</p>}
     </div>
   );
 }

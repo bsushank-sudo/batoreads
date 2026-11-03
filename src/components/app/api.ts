@@ -8,6 +8,9 @@ export const LEGACY_KEY = (u: string) => `batoreads:${u}`; // pre-community form
 // Per-device dismissal of the current announcement banner (stores the
 // announcement's updatedAt — a new/replaced announcement shows again).
 export const ANNOUNCE_DISMISS_KEY = "batoreads:dismissed-announcement";
+// "Hide manga I already have" filter preference on other readers' profiles
+// (global — it's a viewing preference, not per-profile data).
+export const HIDE_MINE_KEY = "batoreads:hide-mine";
 
 // Attaches the device-local session token (kept in localStorage beside the
 // user's lists) so signing in keeps working even in embedded previews where
@@ -50,3 +53,25 @@ export function fromDTO(d: { id: string; title: string; cover: string | null; ye
 }
 
 export const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * Same-title check for cross-source dedupe: the same manga can sit on a shelf
+ * under different source ids (MangaDex uuid vs "anilist:123" vs "kitsu:456"),
+ * so identity = normalised title, tightened by year when both sides know it.
+ * Used by the add-dialog duplicate guard and the profile "hide mine" filter.
+ */
+export const sameTitle = (
+  a: { title: string; year?: number | null },
+  b: { title: string; year?: number | null },
+) => norm(a.title) === norm(b.title) && (a.year == null || b.year == null || a.year === b.year);
+
+/** Everything a viewer owns, as O(1) lookup keys: exact ids + normalised titles. */
+export const mineKeys = (my: { id: string; title: string }[]) => {
+  const ids = new Set<string>();
+  for (const i of my) {
+    ids.add(i.id);
+    const t = norm(i.title);
+    if (t) ids.add(t);
+  }
+  return ids;
+};

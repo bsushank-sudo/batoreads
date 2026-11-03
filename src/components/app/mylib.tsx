@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { MangaCard } from "./bits";
+import { EmptyState, MangaCard, StickyControls } from "./bits";
 import { LISTS, type ListKey } from "./types";
 
 function SyncChip() {
@@ -25,7 +25,7 @@ function SyncChip() {
 }
 
 export function MyLibraryView() {
-  const { user, booted, setAuthOpen, my, openDetail, setAddOpen, setImportOpen, openProfile } = useApp();
+  const { user, booted, setAuthOpen, my, openDetail, openAdd, setImportOpen, openProfile } = useApp();
   const [tab, setTab] = useState<"all" | ListKey>("all");
   const [sort, setSort] = useState<"new" | "rating" | "az">("new");
   const [q, setQ] = useState("");
@@ -49,11 +49,11 @@ export function MyLibraryView() {
   if (!user) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-16 text-center">
-        <span className="grid size-16 place-items-center rounded-2xl bg-orange-500/15 text-orange-400"><BookOpen className="size-8" /></span>
+        <span className="grid size-16 place-items-center rounded-2xl border border-orange-500/20 bg-orange-500/10 text-orange-400"><BookOpen className="size-8" /></span>
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight">Your own shelf</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight text-zinc-50">Your own shelf</h1>
           <p className="mt-2 text-sm leading-relaxed text-zinc-400">
-            Track what you read, rate it 0–10, and let others discover your collection. A free account is just a username and password — your list lives on your device, a few kilobytes, no email, no tracking.
+            Track what you read, rate it 0–10, and let others discover your shelf. A free account is just a username and password — your shelf lives on your device, a few kilobytes, no email, no tracking.
           </p>
         </div>
         {/* full-width stacked on phones (two side-by-side overflow at 320px),
@@ -81,8 +81,12 @@ export function MyLibraryView() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">My shelf</h1>
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-orange-400/90">
+            <span aria-hidden className="inline-block size-1.5 rounded-full bg-orange-500" />
+            Your personal library
+          </p>
+          <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-zinc-50 sm:text-3xl">My shelf</h1>
           <p className="mt-0.5 text-sm text-zinc-400">
             {my.length} manga · {completed} completed{avg != null ? ` · ★ ${avg}/10 avg` : ""} · your shelf is{" "}
             <button type="button" onClick={() => openProfile(user.username)} className="font-medium text-orange-400 hover:underline">
@@ -95,34 +99,47 @@ export function MyLibraryView() {
           <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300" onClick={() => setImportOpen(true)}>
             <Upload className="size-4" /> Import
           </Button>
-          <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => setAddOpen(true)}>
+          <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => openAdd()}>
             <Plus className="size-4" /> Add manga
           </Button>
         </div>
       </div>
 
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
-          <Input
-            value={q}
-            onChange={e => setQ(e.target.value)}
-            placeholder="Search my shelf..."
-            aria-label="Search my shelf"
-            className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
-          />
+      <StickyControls>
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
+            <Input
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              placeholder="Search your shelf…"
+              aria-label="Search your shelf"
+              className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
+            />
+          </div>
+          <Select value={sort} onValueChange={v => setSort(v as "new" | "rating" | "az")}>
+            <SelectTrigger aria-label="Sort your shelf" className="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="border-zinc-800 bg-zinc-900">
+              <SelectItem value="new">Recently added</SelectItem>
+              <SelectItem value="rating">Best rated</SelectItem>
+              <SelectItem value="az">A – Z</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-        <Select value={sort} onValueChange={v => setSort(v as "new" | "rating" | "az")}>
-          <SelectTrigger aria-label="Sort" className="w-full border-zinc-800 bg-zinc-900 sm:w-44">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="border-zinc-800 bg-zinc-900">
-            <SelectItem value="new">Recently added</SelectItem>
-            <SelectItem value="rating">Best rated</SelectItem>
-            <SelectItem value="az">A – Z</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      </StickyControls>
+      {/* mobile sort lives outside the sticky bar so only one row docks */}
+      <Select value={sort} onValueChange={v => setSort(v as "new" | "rating" | "az")}>
+        <SelectTrigger aria-label="Sort your shelf" className="w-full border-zinc-800 bg-zinc-900 sm:hidden">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="border-zinc-800 bg-zinc-900">
+          <SelectItem value="new">Recently added</SelectItem>
+          <SelectItem value="rating">Best rated</SelectItem>
+          <SelectItem value="az">A – Z</SelectItem>
+        </SelectContent>
+      </Select>
 
       <Tabs value={tab} onValueChange={v => setTab(v as "all" | ListKey)}>
         <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-zinc-800/70 bg-zinc-900/60 p-1 sm:w-auto">
@@ -148,25 +165,26 @@ export function MyLibraryView() {
           ))}
         </div>
       ) : my.length === 0 ? (
-        <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <BookOpen className="size-8 text-zinc-600" />
-          <p className="text-sm font-medium text-zinc-300">Your shelf is empty</p>
-          <p className="max-w-xs text-xs text-zinc-500">Search any title, import your MyAnimeList list, or borrow ideas from other readers in Discover.</p>
-          <div className="mt-1 flex gap-2">
-            <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => setAddOpen(true)}>
-              <Plus className="size-4" /> Add manga
-            </Button>
-            <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => setImportOpen(true)}>
-              <Upload className="size-4" /> Import from MAL
-            </Button>
-          </div>
-        </div>
+        <EmptyState icon={BookOpen} title="Your shelf is empty" sub="Search any title, import your MyAnimeList list, or borrow ideas from other readers in Discover. Everything you add shows up on your public profile.">
+          <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => openAdd()}>
+            <Plus className="size-4" /> Add manga
+          </Button>
+          <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => setImportOpen(true)}>
+            <Upload className="size-4" /> Import from MAL
+          </Button>
+        </EmptyState>
+      ) : q.trim() ? (
+        <EmptyState
+          icon={Search}
+          title={`Nothing on your shelf matches “${q.trim()}”`}
+          sub="This search only looks through the titles you've already saved — search all manga to find something new."
+        >
+          <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => openAdd(q.trim())}>
+            <Search className="size-4" /> Not on your shelf? Search all manga
+          </Button>
+        </EmptyState>
       ) : (
-        <div className="flex flex-col items-center gap-2 py-16 text-center">
-          <BookOpen className="size-8 text-zinc-600" />
-          <p className="text-sm font-medium text-zinc-300">Nothing in this list yet.</p>
-          <p className="max-w-xs text-xs text-zinc-500">Open a title and pick a different status, or add something new.</p>
-        </div>
+        <EmptyState icon={BookOpen} title="Nothing here yet" sub="Open a title and pick a different status, or add something new." />
       )}
     </div>
   );

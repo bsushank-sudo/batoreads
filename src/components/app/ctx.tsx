@@ -7,6 +7,9 @@ import type { Announcement, Detail, LibItem, ListKey, SearchCard, ShelfOwner, Us
 
 export type SyncState = "idle" | "syncing" | "synced" | "offline";
 
+/** One import row ready to merge into the library (LibItem minus addedAt). */
+export type ImportEntry = Omit<LibItem, "addedAt">;
+
 export type AppState = {
   // session
   user: User;
@@ -31,6 +34,11 @@ export type AppState = {
   setStatus: (id: string, key: ListKey | null, snap: Pick<SearchCard, "id" | "title" | "cover" | "year" | "status">) => void;
   setRating: (id: string, rating: number | null, snap: Pick<SearchCard, "id" | "title" | "cover" | "year" | "status">) => void;
   removeFromMy: (id: string) => void;
+  /** Silent bulk merge for imports: dedupes by id AND normalized title
+   *  (the same title may arrive under a different source's id), updates
+   *  status/rating for titles already on the shelf, appends the rest — one
+   *  commit, no per-item toasts. Returns what actually happened. */
+  importMerge: (entries: ImportEntry[]) => { added: number; updated: number };
   // shelf likes
   liked: Set<string>;
   likeToggle: (username: string) => Promise<{ liked: boolean; likes: number } | null>;
@@ -43,9 +51,17 @@ export type AppState = {
   view: View;
   setView: (v: View) => void;
   openProfile: (username: string) => void;
+  /** History-aware in-app back for the profile view's return button. */
+  goBackOr: (fallback: View) => void;
   // dialogs
   addOpen: boolean;
   setAddOpen: (o: boolean) => void;
+  /** Open the Add-manga dialog, optionally with a query pre-filled and
+   *  searched (the "Not on your shelf?" empty-state hand-off). */
+  openAdd: (q?: string) => void;
+  /** One-shot prefill consumed by AddDialog on open (cleared after use). */
+  addPrefill: string;
+  setAddPrefill: (q: string) => void;
   importOpen: boolean;
   setImportOpen: (o: boolean) => void;
   detail: { id: string; snap?: LibItem | null } | null;

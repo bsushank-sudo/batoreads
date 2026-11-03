@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
-  ArrowLeft, BookOpen, Crown, Heart, LibraryBig, Loader2, Pencil,
+  ArrowLeft, BookOpen, Crown, EyeOff, Heart, LibraryBig, Loader2, Pencil,
   Search, ShieldAlert, Trash2, Upload, UserRound, X,
 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -15,13 +15,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { api } from "./api";
+import { api, HIDE_MINE_KEY, mineKeys, norm } from "./api";
 import { useApp } from "./ctx";
-import { Avatar, MangaCard } from "./bits";
+import { Avatar, EmptyState, MangaCard } from "./bits";
 import {
-  ACCENTS, fmtCount, LISTS, listMeta, monthYear, type LibItem, type ListKey, type ProfileSummary,
+  ACCENTS, accentOf, fmtCount, LISTS, listMeta, monthYear, type LibItem, type ListKey, type ProfileSummary,
 } from "./types";
 
 type Full = { profile: ProfileSummary; items: LibItem[] };
@@ -87,7 +88,7 @@ function EditProfileDialog({ open, onOpenChange, profile, onSaved }: { open: boo
 }
 
 export function ProfileView({ username, from }: { username: string; from: "home" | "discover" | "rankings" | "mylib" }) {
-  const { user, setAuthOpen, view, setView, liked, likeToggle, openDetail, setImportOpen, afterAccountDeleted } = useApp();
+  const { user, setAuthOpen, setView, liked, likeToggle, openDetail, setImportOpen, afterAccountDeleted, my, goBackOr } = useApp();
   const [data, setData] = useState<Full | null>(null);
   const [error, setError] = useState("");
   const [likeCount, setLikeCount] = useState(0);
@@ -97,6 +98,14 @@ export function ProfileView({ username, from }: { username: string; from: "home"
   const [editOpen, setEditOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [req, setReq] = useState(0);
+  // "Hide manga I already have" — viewing preference, remembered per device.
+  const [hideMine, setHideMine] = useState(() => {
+    try { return localStorage.getItem(HIDE_MINE_KEY) === "1"; } catch { return false; }
+  });
+  const toggleHideMine = (on: boolean) => {
+    setHideMine(on);
+    try { localStorage.setItem(HIDE_MINE_KEY, on ? "1" : "0"); } catch { /* private mode — just don't remember */ }
+  };
 
   // resets live in the handler; the effect only fetches
   const load = () => {
@@ -151,21 +160,28 @@ export function ProfileView({ username, from }: { username: string; from: "home"
   };
 
   const items = data?.items ?? [];
-  const visible = useMemo(() => {
+  // "Hide mine" matches by id AND normalised title — the same manga can sit on
+  // two shelves under different source ids (MangaDex vs AniList vs Kitsu).
+  const owned = useMemo(() => mineKeys(my), [my]);
+  const { visible, baseLen, hiddenInBase } = useMemo(() => {
+    const iOwn = (i: LibItem) => owned.has(i.id) || owned.has(norm(i.title));
     const needle = q.trim().toLowerCase();
-    const filtered = items.filter(i =>
+    const base = items.filter(i =>
       (tab === "all" || i.status === tab) && (!needle || i.title.toLowerCase().includes(needle))
     );
-    if (sort === "rating") return [...filtered].sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
-    if (sort === "az") return [...filtered].sort((a, b) => a.title.localeCompare(b.title));
-    return filtered; // newest first (server order)
-  }, [items, tab, q, sort]);
+    const hidden = hideMine && !self ? base.filter(iOwn) : [];
+    const shown = hideMine && !self ? base.filter(i => !iOwn(i)) : base;
+    if (sort === "rating") return { visible: [...shown].sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1)), baseLen: base.length, hiddenInBase: hidden.length };
+    if (sort === "az") return { visible: [...shown].sort((a, b) => a.title.localeCompare(b.title)), baseLen: base.length, hiddenInBase: hidden.length };
+    return { visible: shown, baseLen: base.length, hiddenInBase: hidden.length }; // newest first (server order)
+  }, [items, tab, q, sort, hideMine, self, owned]);
+  const everythingHidden = hideMine && !self && baseLen > 0 && baseLen === hiddenInBase;
 
   const completed = items.filter(i => i.status === "completed").length;
   const rated = items.filter(i => i.rating != null);
   const avg = rated.length ? Math.round((rated.reduce((s, i) => s + (i.rating ?? 0), 0) / rated.length) * 10) / 10 : null;
 
-  const back = () => setView({ name: from } as typeof view);
+  const back = () => goBackOr({ name: from } as Parameters<typeof setView>[0]);
 
   return (
     <div className="space-y-5">
@@ -199,7 +215,10 @@ export function ProfileView({ username, from }: { username: string; from: "home"
 
       {data && (
         <>
-          <div className="flex flex-col gap-4 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4 sm:flex-row sm:items-center sm:p-5">
+          <div className="relative overflow-hidden rounded-xl border border-zinc-800/80 bg-zinc-900/40">
+            {/* personal touch: a hairline in the reader's own accent colour */}
+            <span aria-hidden className={cn("h-0.5 w-full bg-gradient-to-r", accentOf(data.profile.accent).grad)} />
+            <div className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-5">
             <Avatar name={data.profile.username} accent={data.profile.accent} size="lg" />
             <div className="min-w-0 flex-1">
               <h1 className="flex flex-wrap items-center gap-2 text-xl font-extrabold tracking-tight sm:text-2xl">
@@ -287,6 +306,7 @@ export function ProfileView({ username, from }: { username: string; from: "home"
                 </>
               )}
             </div>
+            </div>
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row">
@@ -295,8 +315,8 @@ export function ProfileView({ username, from }: { username: string; from: "home"
               <Input
                 value={q}
                 onChange={e => setQ(e.target.value)}
-                placeholder={`Search ${self ? "your" : `${data.profile.username}'s`} shelf...`}
-                aria-label="Search this shelf"
+                placeholder={`Search ${self ? "your" : `${data.profile.username}'s`} shelf…`}
+                aria-label={self ? "Search your shelf" : `Search ${data.profile.username}'s shelf`}
                 className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
               />
             </div>
@@ -311,6 +331,35 @@ export function ProfileView({ username, from }: { username: string; from: "home"
               </SelectContent>
             </Select>
           </div>
+
+          {!self && (
+            <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-zinc-800/70 bg-zinc-900/40 px-3 py-2">
+              <label className="flex min-h-6 cursor-pointer items-center gap-2.5">
+                <Switch
+                  checked={hideMine}
+                  disabled={!user || my.length === 0}
+                  onCheckedChange={toggleHideMine}
+                  className="data-[state=checked]:bg-orange-500"
+                  aria-label="Hide manga I already have"
+                />
+                <span className={cn("text-[13px] font-medium", user && my.length > 0 ? "text-zinc-300" : "text-zinc-500")}>
+                  Hide manga I already have
+                </span>
+              </label>
+              {!user ? (
+                <span className="text-xs text-zinc-500">
+                  — <button type="button" onClick={() => setAuthOpen(true)} className="font-medium text-orange-400 hover:underline">create a free shelf</button> to filter titles you&apos;ve already read or saved
+                </span>
+              ) : my.length === 0 ? (
+                <span className="text-xs text-zinc-500">— add a few titles to your shelf first</span>
+              ) : hideMine && hiddenInBase > 0 ? (
+                <span className="flex items-center gap-1.5 text-xs text-zinc-500">
+                  <EyeOff className="size-3.5 text-zinc-600" aria-hidden />
+                  {hiddenInBase} hidden because you already have {hiddenInBase === 1 ? "it" : "them"}
+                </span>
+              ) : null}
+            </div>
+          )}
 
           <Tabs value={tab} onValueChange={v => setTab(v as "all" | ListKey)}>
             <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-zinc-800/70 bg-zinc-900/60 p-1 sm:w-auto">
@@ -341,27 +390,28 @@ export function ProfileView({ username, from }: { username: string; from: "home"
               ))}
             </div>
           ) : items.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-16 text-center">
-              <BookOpen className="size-8 text-zinc-600" />
-              <p className="text-sm font-medium text-zinc-300">
-                {self ? "Your shelf is empty" : `@${data.profile.username}'s shelf is empty`}
-              </p>
-              <p className="max-w-xs text-xs text-zinc-500">
-                {self ? "Search any title or import your MyAnimeList list to fill it up." : "Check back soon — shelves fill up fast."}
-              </p>
-              {self && (
-                <div className="mt-2 flex gap-2">
+            <EmptyState icon={BookOpen} title={self ? "Your shelf is empty" : `@${data.profile.username}'s shelf is empty`}>
+              {self ? (
+                <>
+                  <p className="max-w-sm text-xs leading-relaxed text-zinc-500">
+                    Your shelf is your personal library — it shows on your public profile. Search any title or import your MyAnimeList list to fill it up.
+                  </p>
                   <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => setView({ name: "mylib" })}>
                     <LibraryBig className="size-4" /> Build my shelf
                   </Button>
-                </div>
+                </>
+              ) : (
+                <p className="max-w-sm text-xs leading-relaxed text-zinc-500">Check back soon — shelves fill up fast.</p>
               )}
-            </div>
+            </EmptyState>
+          ) : hideMine && everythingHidden ? (
+            <EmptyState icon={EyeOff} title="You already have all of this" sub={`Every manga on @${data.profile.username}'s shelf is already on yours — nothing new to discover here.`}>
+              <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300" onClick={() => toggleHideMine(false)}>
+                Show everything
+              </Button>
+            </EmptyState>
           ) : (
-            <div className="flex flex-col items-center gap-2 py-16 text-center">
-              <X className="size-8 text-zinc-600" />
-              <p className="text-sm font-medium text-zinc-300">Nothing here matches that filter.</p>
-            </div>
+            <EmptyState icon={X} title="Nothing here matches that filter" sub={q.trim() ? `Nothing on this shelf matches “${q.trim()}”.` : "Try a different status tab or sort."} />
           )}
 
           <EditProfileDialog key={`${data.profile.username}-${data.profile.tagline}-${data.profile.accent}`} open={editOpen} onOpenChange={setEditOpen} profile={data.profile} onSaved={load} />

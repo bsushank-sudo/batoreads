@@ -107,7 +107,7 @@ export function AuthDialog() {
         </form>
         <p className="flex items-start gap-2 rounded-lg border border-zinc-800/80 bg-zinc-900/60 p-2.5 text-[11px] leading-relaxed text-zinc-500">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-400" />
-          Your library lives on your device (a few KB). A public copy — username, covers, ratings, likes — syncs so other readers can discover your shelf. Delete your account anytime and everything is gone.
+          Your shelf lives on your device (a few KB). A public copy — username, covers, ratings, likes — syncs so other readers can discover your shelf. Delete your account anytime and everything is gone.
         </p>
       </DialogContent>
     </Dialog>

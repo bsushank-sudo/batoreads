@@ -10,12 +10,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useApp } from "./ctx";
-import { MangaCard } from "./bits";
+import { EmptyState, MangaCard, StickyControls } from "./bits";
 import { fmtCount, LISTS, listMeta, type ListKey } from "./types";
 
 export function HomeView() {
   const {
-    user, setAuthOpen, setView, setAddOpen,
+    user, setAuthOpen, setView, openAdd,
     shelf, shelfOwner, shelfStats, shelfLoading, shelfError, loadShelf,
     my, openDetail,
   } = useApp();
@@ -41,12 +41,22 @@ export function HomeView() {
 
   return (
     <div className="space-y-5">
-      <section className="-mx-4 border-b border-zinc-800/60 bg-gradient-to-b from-orange-950/25 via-zinc-950 to-zinc-950 px-4 py-8 sm:py-10">
-        <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Hand-picked manga, worth your time.</h1>
+      {/* editorial hero: a flat plate with a thin brand rule on top — no
+          gradient blobs. The stats strip is a hairline-divided colophon, which
+          reads more “curated magazine masthead” than generic card soup. */}
+      <section className="-mx-4 border-t-2 border-orange-500/80 bg-zinc-900/30 px-4 py-7 sm:py-9">
+        <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-orange-400/90">
+          <span aria-hidden className="inline-block size-1.5 rounded-full bg-orange-500" />
+          The curated shelf · updated by {instagram}
+        </p>
+        <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-zinc-50 sm:text-3xl">
+          Hand-picked manga, worth your time.
+        </h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-zinc-400">
-          {shelf.length ? `${shelf.length} titles` : "A growing shelf"} curated by {instagram} — and a community of{" "}
-          <span className="font-medium text-zinc-200">{shelfStats.readers} readers</span> building their own.
-          Create yours, rate what you read and climb the like rankings. Covers stream live from MangaDex, AniList and Kitsu, so this site stays featherlight.
+          {shelf.length ? `${shelf.length} titles` : "A growing shelf"} picked by hand — and a community of{" "}
+          <span className="font-medium text-zinc-200">{shelfStats.readers} readers</span> building shelves of
+          their own. Create yours, rate what you read and climb the like rankings. Covers stream live from
+          MangaDex, AniList and Kitsu, so this site stays featherlight.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           {!user && (
@@ -61,43 +71,65 @@ export function HomeView() {
             <Trophy className="size-4" /> Rankings
           </Button>
           {user?.isAdmin && (
-            <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300" onClick={() => setAddOpen(true)}>
+            <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300" onClick={() => openAdd()}>
               <Plus className="size-4" /> Add manga
             </Button>
           )}
         </div>
         {shelfOwner && (
-          <p className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
-            <span className="flex items-center gap-1.5"><BookOpen className="size-3.5" /> {fmtCount(shelfStats.tracked)} manga tracked across all shelves</span>
-            <span className="flex items-center gap-1.5"><Heart className="size-3.5 text-rose-400" /> {fmtCount(shelfStats.likes)} shelf likes given</span>
-            <button type="button" onClick={() => setView({ name: "profile", username: shelfOwner.username, from: "home" })} className="font-medium text-orange-400 hover:underline">
-              View @{shelfOwner.username}&apos;s profile →
+          <div className="mt-5 flex max-w-xl flex-wrap items-stretch divide-x divide-zinc-800 rounded-lg border border-zinc-800/70 bg-zinc-950/60 text-center">
+            <div className="min-w-24 flex-1 px-3 py-2.5">
+              <p className="text-base font-bold tabular-nums text-zinc-100">{fmtCount(shelfStats.tracked)}</p>
+              <p className="mt-px flex items-center justify-center gap-1 text-[11px] text-zinc-500"><BookOpen className="size-3" aria-hidden /> tracked across shelves</p>
+            </div>
+            <div className="min-w-24 flex-1 px-3 py-2.5">
+              <p className="text-base font-bold tabular-nums text-zinc-100">{fmtCount(shelfStats.likes)}</p>
+              <p className="mt-px flex items-center justify-center gap-1 text-[11px] text-zinc-500"><Heart className="size-3 text-rose-400" aria-hidden /> shelf likes given</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setView({ name: "profile", username: shelfOwner.username, from: "home" })}
+              className="min-w-24 flex-1 px-3 py-2.5 text-[11px] font-medium text-orange-400 transition-colors hover:bg-orange-500/10 hover:text-orange-300"
+            >
+              <span className="mt-0.5 block">Curator: @{shelfOwner.username} →</span>
             </button>
-          </p>
+          </div>
         )}
       </section>
 
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
-          <Input
-            value={q}
-            onChange={e => setQ(e.target.value)}
-            placeholder="Search the shelf..."
-            aria-label="Search the shelf"
-            className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
-          />
+      <StickyControls>
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
+            <Input
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              placeholder="Search this shelf…"
+              aria-label="Search the curated shelf"
+              className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
+            />
+          </div>
+          <Select value={sort} onValueChange={v => setSort(v as "new" | "az")}>
+            <SelectTrigger aria-label="Sort shelf" className="hidden w-40 border-zinc-800 bg-zinc-900 sm:flex">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="border-zinc-800 bg-zinc-900">
+              <SelectItem value="new">Newest first</SelectItem>
+              <SelectItem value="az">A – Z</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-        <Select value={sort} onValueChange={v => setSort(v as "new" | "az")}>
-          <SelectTrigger aria-label="Sort" className="w-full border-zinc-800 bg-zinc-900 sm:w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent className="border-zinc-800 bg-zinc-900">
-            <SelectItem value="new">Newest first</SelectItem>
-            <SelectItem value="az">A – Z</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      </StickyControls>
+      {/* mobile sort lives outside the sticky bar so only one row docks */}
+      <Select value={sort} onValueChange={v => setSort(v as "new" | "az")}>
+        <SelectTrigger aria-label="Sort shelf" className="w-full border-zinc-800 bg-zinc-900 sm:hidden">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="border-zinc-800 bg-zinc-900">
+          <SelectItem value="new">Newest first</SelectItem>
+          <SelectItem value="az">A – Z</SelectItem>
+        </SelectContent>
+      </Select>
 
       <Tabs value={tab} onValueChange={v => setTab(v as "all" | ListKey)}>
         <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-zinc-800/70 bg-zinc-900/60 p-1 sm:w-auto">
@@ -123,21 +155,15 @@ export function HomeView() {
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {Array.from({ length: 12 }).map((_, i) => (
               <div key={i}>
-                <Skeleton className="aspect-[2/3] w-full rounded-lg bg-zinc-900" />
+                <Skeleton className="aspect-[2/3] w-full rounded-md bg-zinc-900" />
                 <Skeleton className="mt-2 h-4 w-4/5 bg-zinc-900" />
               </div>
             ))}
           </div>
         ) : shelfError ? (
-          <div className="flex flex-col items-center gap-3 py-16 text-center">
-            <p className="text-sm text-zinc-400">Couldn&apos;t load the shelf right now.</p>
-            <p className="max-w-sm text-xs leading-relaxed text-zinc-500">
-              If it keeps failing, the site&apos;s server may be misconfigured —{" "}
-              <a href="/api/health" className="font-medium text-orange-400 hover:underline">/api/health</a>{" "}
-              shows exactly what&apos;s wrong.
-            </p>
-            <Button variant="outline" size="sm" onClick={loadShelf}>Try again</Button>
-          </div>
+          <EmptyState icon={BookOpen} title="Couldn’t load the shelf right now." sub={<>If it keeps failing, the site’s server may be misconfigured — <a href="/api/health" className="font-medium text-orange-400 hover:underline">/api/health</a> shows exactly what’s wrong.</>}>
+            <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={loadShelf}>Try again</Button>
+          </EmptyState>
         ) : visible.length > 0 ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {visible.map(m => (
@@ -149,16 +175,22 @@ export function HomeView() {
               />
             ))}
           </div>
+        ) : q.trim() ? (
+          <EmptyState
+            icon={Search}
+            title={`Nothing on the curated shelf matches “${q.trim()}”`}
+            sub="This search only looks at the curated picks above — search all manga to find something new for your own shelf."
+          >
+            <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => openAdd(q.trim())}>
+              <Search className="size-4" /> Not on this shelf? Search all manga
+            </Button>
+          </EmptyState>
         ) : (
-          <div className="flex flex-col items-center gap-2 py-16 text-center">
-            <BookOpen className="size-8 text-zinc-600" />
-            <p className="text-sm font-medium text-zinc-300">
-              {q.trim() ? `Nothing on the shelf matches \u201C${q.trim()}\u201D` : tab !== "all" ? `Nothing in your ${listMeta(tab as ListKey).label} list yet` : "The shelf is empty"}
-            </p>
-            <p className="max-w-xs text-xs text-zinc-500">
-              {q.trim() ? "Try another spelling — romaji titles work best." : tab !== "all" ? "Open a title and add it to your list." : "New picks land here regularly."}
-            </p>
-          </div>
+          <EmptyState
+            icon={BookOpen}
+            title={tab !== "all" ? `Nothing in your ${listMeta(tab as ListKey).label} list yet` : "The shelf is empty"}
+            sub={tab !== "all" ? "Open a title and add it to your list." : "New picks land here regularly."}
+          />
         )}
       </div>
     </div>

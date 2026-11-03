@@ -1,9 +1,10 @@
-// Small shared visual pieces: covers, avatars, stars, rating picker, and the
-// universal manga card used by every grid in the app.
+// Small shared visual pieces: covers, avatars, stars, rating picker, the
+// universal manga card used by every grid in the app, plus the shared
+// section header / empty state / sticky control bar / back-to-top button.
 "use client";
 
-import { useState } from "react";
-import { BookOpen, Star, StarHalf } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUp, BookOpen, Star, StarHalf } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { accentOf, LISTS, listMeta, type LibItem, type ListKey } from "./types";
 
@@ -106,17 +107,25 @@ export function MangaCard({
 }) {
   const meta = badge ? listMeta(badge) : null;
   return (
-    <button type="button" onClick={onOpen} aria-label={`View ${item.title}`} className="group text-left focus-visible:outline-none">
-      <div className="relative aspect-[2/3] overflow-hidden rounded-lg border border-zinc-800/80 bg-zinc-900 shadow-sm transition-all duration-200 group-hover:-translate-y-1 group-hover:border-orange-500/50 group-hover:shadow-lg group-hover:shadow-orange-950/40 group-focus-visible:border-orange-500/60">
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`View ${item.title}`}
+      className="group text-left focus-visible:outline-none"
+    >
+      <div className="relative aspect-[2/3] overflow-hidden rounded-md border border-zinc-800/80 bg-zinc-900 shadow-sm transition-all duration-200 group-hover:-translate-y-1 group-hover:border-orange-500/40 group-hover:shadow-lg group-hover:shadow-orange-950/30 group-focus-visible:-translate-y-1 group-focus-visible:border-orange-500/60">
         <Cover src={item.cover} alt={item.title} className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+        {/* hairline gradient keeps titles readable on light covers; not a
+            decoration — it's the scrim the badge sits on */}
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-gradient-to-b from-zinc-950/50 to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
         {meta && (
-          <span className={cn("absolute right-1.5 top-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold shadow backdrop-blur-sm", meta.cls)}>
+          <span className={cn("absolute right-1.5 top-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide shadow backdrop-blur-sm", meta.cls)}>
             {meta.label}
           </span>
         )}
       </div>
       <div className="mt-1.5 flex items-center justify-between gap-1.5">
-        <p className="line-clamp-2 text-[13px] font-medium leading-snug text-zinc-300 transition-colors group-hover:text-orange-300">{item.title}</p>
+        <p className="line-clamp-2 text-[13px] font-medium leading-snug text-zinc-300 transition-colors group-hover:text-orange-200">{item.title}</p>
         {item.rating != null && <RatingChip rating={item.rating} />}
       </div>
     </button>
@@ -124,3 +133,103 @@ export function MangaCard({
 }
 
 export const statusBadgeCls = (key: ListKey) => LISTS.find(l => l.key === key)!.cls;
+
+/** View header: small-caps eyebrow + title + one-line description. Gives every
+ *  view the same typographic rhythm instead of each inventing its own. */
+export function SectionHead({ eyebrow, title, sub, children }: {
+  eyebrow: string;
+  title: ReactNode;
+  sub?: ReactNode;
+  children?: ReactNode; // right-aligned actions (desktop), full-width after (mobile)
+}) {
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div className="min-w-0">
+        <p className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-orange-400/90">
+          <span aria-hidden className="inline-block size-1.5 rounded-full bg-orange-500" />
+          {eyebrow}
+        </p>
+        <h1 className="mt-1 text-2xl font-extrabold tracking-tight text-zinc-50 sm:text-3xl">{title}</h1>
+        {sub && <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-zinc-400">{sub}</p>}
+      </div>
+      {children && <div className="shrink-0">{children}</div>}
+    </div>
+  );
+}
+
+/** Shared empty / error state: quiet icon plate, one plain sentence, optional
+ *  explanation + actions. Used by every view so empties look deliberate. */
+export function EmptyState({ icon: Icon, title, sub, children }: {
+  icon: typeof BookOpen;
+  title: ReactNode;
+  sub?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-zinc-800 px-4 py-14 text-center">
+      <span className="grid size-12 place-items-center rounded-lg border border-zinc-800 bg-zinc-900/70 text-zinc-500">
+        <Icon className="size-5" aria-hidden />
+      </span>
+      <div className="space-y-1">
+        <p className="text-sm font-semibold text-zinc-200">{title}</p>
+        {sub && <p className="mx-auto max-w-sm text-xs leading-relaxed text-zinc-500">{sub}</p>}
+      </div>
+      {children && <div className="mt-1 flex flex-wrap justify-center gap-2">{children}</div>}
+    </div>
+  );
+}
+
+/** Sticky control bar that docks under the navbar. A zero-height sentinel +
+ *  IntersectionObserver toggle the blur/border so the bar only shows its
+ *  "stuck" chrome when content is actually passing underneath — no layout
+ *  shift, because sticky keeps its space in the flow. */
+export function StickyControls({ children }: { children: ReactNode }) {
+  const sentinel = useRef<HTMLDivElement>(null);
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(([e]) => setStuck(!e.isIntersecting), { rootMargin: "-1px 0px 0px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return (
+    <>
+      <div ref={sentinel} aria-hidden className="h-0" />
+      <div
+        className={cn(
+          "sticky top-14 z-20 -mx-1.5 -mt-1 px-1.5 py-1.5 transition-shadow",
+          stuck && "bg-zinc-950/90 shadow-[0_1px_0_0_rgba(63,63,70,0.8)] backdrop-blur-md",
+        )}
+      >
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** Floating back-to-top. Offsets clear the mobile tab bar (and matches the
+ *  sonner toast line — toasts are transient and win on z, which is fine). */
+export function BackToTop() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setShow(window.scrollY > 640);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  return (
+    <button
+      type="button"
+      aria-label="Back to top"
+      onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+      className={cn(
+        "fixed right-4 z-30 grid size-10 place-items-center rounded-full border border-zinc-700/80 bg-zinc-900/90 text-zinc-300 shadow-lg backdrop-blur transition-all duration-200 hover:border-orange-500/60 hover:text-orange-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60 active:scale-95 md:right-6",
+        "bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.75rem)] md:bottom-6",
+        show ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-2 opacity-0",
+      )}
+    >
+      <ArrowUp className="size-4" />
+    </button>
+  );
+}

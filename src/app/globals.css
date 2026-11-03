@@ -119,6 +119,20 @@
   body {
     @apply bg-background text-foreground;
   }
+  ::selection {
+    background: rgb(249 115 22 / 0.35);
+  }
+}
+
+/* Motion courtesy: users who ask for less motion get less motion. The app
+   stays fully usable — transitions simply settle instantly. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Mobile browser polish --------------------------------------------------- */

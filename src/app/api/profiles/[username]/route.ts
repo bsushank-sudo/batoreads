@@ -1,51 +1,32 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
-import { toItemDTO } from "@/lib/profiles";
 import { handle } from "@/lib/api";
 
-// One reader's public profile + full library.
-export async function GET(req: Request, { params }: { params: Promise<{ username: string }> }) {
-  return handle(async () => {
-    const { username } = await params;
-    const user = await db.user.findUnique({
-      where: { username },
-      include: { items: { orderBy: { addedAt: "desc" } } },
-    });
-    if (!user) return NextResponse.json({ error: "No reader with that username" }, { status: 404 });
-
-    let liked = false;
-    const viewer = await getSessionUser(req);
-    if (viewer && viewer.id !== user.id) {
-      const row = await db.like.findUnique({
-        where: { giverId_receiverId: { giverId: viewer.id, receiverId: user.id } },
-      });
-      liked = !!row;
-    }
-    return NextResponse.json({
-      profile: {
-        username: user.username, tagline: user.tagline, accent: user.accent, isAdmin: user.isAdmin,
-        likes: user.likes, itemCount: user.items.length, joinedAt: user.createdAt.toISOString(),
-        top: [], liked,
-      },
-      items: user.items.map(toItemDTO),
-    });
-  });
-}
-
-// Owner moderation: remove a profile (e.g. demo/abuse accounts).
-export async function DELETE(req: Request, { params }: { params: Promise<{ username: string }> }) {
+// Like / unlike a reader's shelf — the currency of the Rankings board.
+export async function POST(req: Request, { params }: { params: Promise<{ username: string }> }) {
   return handle(async () => {
     const viewer = await getSessionUser(req);
-    if (!viewer?.isAdmin) return NextResponse.json({ error: "Owner only" }, { status: 403 });
+    if (!viewer) return NextResponse.json({ error: "Sign in to like shelves" }, { status: 401 });
     const { username } = await params;
-    const target = await db.user.findUnique({ where: { username }, include: { gives: { select: { receiverId: true } } } });
+    const target = await db.user.findUnique({ where: { username } });
     if (!target) return NextResponse.json({ error: "No reader with that username" }, { status: 404 });
-    if (target.isAdmin) return NextResponse.json({ error: "The owner account can't be removed here — use Delete account instead" }, { status: 400 });
+    if (target.id === viewer.id) return NextResponse.json({ error: "You can't like your own shelf" }, { status: 400 });
+
+    const existing = await db.like.findUnique({
+      where: { giverId_receiverId: { giverId: viewer.id, receiverId: target.id } },
+    });
+    if (existing) {
+      await db.$transaction([
+        db.like.delete({ where: { id: existing.id } }),
+        db.user.update({ where: { id: target.id }, data: { likes: { decrement: 1 } } }),
+      ]);
+      return NextResponse.json({ liked: false, likes: Math.max(0, target.likes - 1) });
+    }
     await db.$transaction([
-      ...target.gives.map(g => db.user.update({ where: { id: g.receiverId }, data: { likes: { decrement: 1 } } })),
-      db.user.delete({ where: { id: target.id } }),
+      db.like.create({ data: { giverId: viewer.id, receiverId: target.id } }),
+      db.user.update({ where: { id: target.id }, data: { likes: { increment: 1 } } }),
     ]);
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ liked: true, likes: target.likes + 1 });
   });
 }

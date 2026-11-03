@@ -39,8 +39,11 @@ async function cached<T>(key: string, ttl: number, fn: () => Promise<T>): Promis
 
 async function getJson<T>(url: string, ttl: number, ms = 9000): Promise<T> {
   return cached<T>(`get:${url}`, ttl, async () => {
-    // One retry on transient upstream failures (429 / 5xx) — the public manga
-    // APIs occasionally hiccup for a moment; only success is ever cached.
+    // Upstream throttling (429) and hiccups (5xx) get up to two retries with
+    // growing delays, honoring Retry-After when sent. Imports fire hundreds
+    // of lookups in a row and the public APIs throttle bursts — the old
+    // single 600ms retry couldn't ride out a sustained 429. Only success is
+    // ever cached.
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(url, {
         // Accept list covers JSON:API servers like Kitsu, which reject plain
@@ -49,13 +52,21 @@ async function getJson<T>(url: string, ttl: number, ms = 9000): Promise<T> {
         signal: AbortSignal.timeout(ms),
       });
       if (res.ok) return (await res.json()) as T;
-      if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
-        await new Promise(r => setTimeout(r, 600));
+      if (attempt < 2 && (res.status === 429 || res.status >= 500)) {
+        await new Promise(r => setTimeout(r, backoffMs(res, attempt)));
         continue;
       }
       throw new Error(`upstream ${res.status}`);
     }
   });
+}
+
+/** Retry delay for a throttled/failed upstream response: the API's own
+ *  Retry-After hint when present (capped), else exponential 700ms → 1.4s. */
+function backoffMs(res: Response, attempt: number): number {
+  const ra = Number(res.headers.get("retry-after"));
+  if (Number.isFinite(ra) && ra > 0) return Math.min(ra, 6) * 1000;
+  return 700 * 2 ** attempt;
 }
 
 export const proxied = (url: string | null | undefined): string | null =>
@@ -74,7 +85,8 @@ const STATUS: Record<string, string> = {
   abandoned: "abandoned", current: "ongoing", releasing: "ongoing", finished: "completed",
   not_yet_released: "upcoming", upcoming: "upcoming", unreleased: "upcoming", tba: "upcoming",
 };
-const normStatus = (s?: string | null) => (s ? STATUS[s.toLowerCase()] ?? null : null);
+const normStatusRaw = (s?: string | null) => (s ? STATUS[s.toLowerCase()] ?? null : null);
+export const normStatus = normStatusRaw;
 
 const yearOf = (d?: { year: number | null } | null): number | null => d?.year ?? null;
 
@@ -144,16 +156,27 @@ const AL = "https://graphql.anilist.co";
 async function alGql<T>(query: string, variables: Record<string, unknown>, ttl: number): Promise<T> {
   const body = JSON.stringify({ query, variables });
   return cached<T>(`al:${body}`, ttl, async () => {
-    const res = await fetch(AL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body,
-      signal: AbortSignal.timeout(9000),
-    });
-    if (!res.ok) throw new Error(`anilist ${res.status}`);
-    const json = await res.json();
-    if (json.errors?.length) throw new Error("anilist graphql error");
-    return json.data as T;
+    // Same throttle-aware retry as getJson: AniList caps at ~90 requests/min
+    // and 429s hard once over — a single attempt turned every throttled
+    // search into a guaranteed miss during large imports.
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(AL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body,
+        signal: AbortSignal.timeout(9000),
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.errors?.length) throw new Error("anilist graphql error");
+        return json.data as T;
+      }
+      if (attempt < 2 && (res.status === 429 || res.status >= 500)) {
+        await new Promise(r => setTimeout(r, backoffMs(res, attempt)));
+        continue;
+      }
+      throw new Error(`anilist ${res.status}`);
+    }
   });
 }
 

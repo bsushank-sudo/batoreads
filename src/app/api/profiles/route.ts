@@ -1,15 +1,32 @@
 import { NextResponse } from "next/server";
+import { db } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
-import { profileSummaries } from "@/lib/profiles";
 import { handle } from "@/lib/api";
 
-// Public directory of every reader's shelf — powers Discover and Rankings.
-export async function GET(req: Request) {
+// Like / unlike a reader's shelf — the currency of the Rankings board.
+export async function POST(req: Request, { params }: { params: Promise<{ username: string }> }) {
   return handle(async () => {
     const viewer = await getSessionUser(req);
-    const sortParam = new URL(req.url).searchParams.get("sort");
-    const sort = sortParam === "new" || sortParam === "items" ? sortParam : "likes";
-    const profiles = await profileSummaries(sort, viewer?.id ?? null);
-    return NextResponse.json({ profiles });
+    if (!viewer) return NextResponse.json({ error: "Sign in to like shelves" }, { status: 401 });
+    const { username } = await params;
+    const target = await db.user.findUnique({ where: { username } });
+    if (!target) return NextResponse.json({ error: "No reader with that username" }, { status: 404 });
+    if (target.id === viewer.id) return NextResponse.json({ error: "You can't like your own shelf" }, { status: 400 });
+
+    const existing = await db.like.findUnique({
+      where: { giverId_receiverId: { giverId: viewer.id, receiverId: target.id } },
+    });
+    if (existing) {
+      await db.$transaction([
+        db.like.delete({ where: { id: existing.id } }),
+        db.user.update({ where: { id: target.id }, data: { likes: { decrement: 1 } } }),
+      ]);
+      return NextResponse.json({ liked: false, likes: Math.max(0, target.likes - 1) });
+    }
+    await db.$transaction([
+      db.like.create({ data: { giverId: viewer.id, receiverId: target.id } }),
+      db.user.update({ where: { id: target.id }, data: { likes: { increment: 1 } } }),
+    ]);
+    return NextResponse.json({ liked: true, likes: target.likes + 1 });
   });
 }

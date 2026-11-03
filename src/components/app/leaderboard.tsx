@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
 import { useApp } from "./ctx";
-import { Avatar, Cover } from "./bits";
+import { Avatar, Cover, EmptyState, SectionHead } from "./bits";
 import { fmtCount, monthYear, type ProfileSummary } from "./types";
 
 const MEDALS = [
@@ -114,14 +114,11 @@ export function RankingsView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-1">
-        <h1 className="flex items-center gap-2 text-2xl font-extrabold tracking-tight sm:text-3xl">
-          <Trophy className="size-7 text-amber-400" /> Rankings
-        </h1>
-        <p className="max-w-2xl text-sm text-zinc-400">
-          The most-liked shelves in the community. Like the collections you enjoy — every heart is a vote that lifts a reader up the board.
-        </p>
-      </div>
+      <SectionHead
+        eyebrow="The like board"
+        title={<span className="flex items-center gap-2"><Trophy className="size-6 text-amber-400 sm:size-7" aria-hidden /> Rankings</span>}
+        sub="The most-liked shelves in the community. Like the collections you enjoy — every heart is a vote that lifts a reader up the board."
+      />
 
       {profiles === null && !error && (
         <div className="space-y-3">
@@ -130,17 +127,12 @@ export function RankingsView() {
         </div>
       )}
       {error && (
-        <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <Trophy className="size-8 text-zinc-600" />
-          <p className="text-sm text-zinc-400">Couldn&apos;t load the rankings right now.</p>
-          <Button variant="outline" size="sm" onClick={load}>Try again</Button>
-        </div>
+        <EmptyState icon={Trophy} title="Couldn’t load the rankings right now." >
+          <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={load}>Try again</Button>
+        </EmptyState>
       )}
       {profiles && profiles.length === 0 && (
-        <div className="flex flex-col items-center gap-2 py-16 text-center">
-          <Trophy className="size-8 text-zinc-600" />
-          <p className="text-sm font-medium text-zinc-300">No shelves to rank yet.</p>
-        </div>
+        <EmptyState icon={Trophy} title="No shelves to rank yet." sub="Likes decide the board — like a reader’s shelf in Discover and they’ll climb." />
       )}
       {profiles && profiles.length > 0 && (
         <>
@@ -153,7 +145,7 @@ export function RankingsView() {
                 const isLiked = liked.has(p.username) || p.liked;
                 const self = user?.username === p.username;
                 return (
-                  <div key={p.username} className={cn("flex items-center gap-3 border-zinc-800/80 p-3 sm:p-4", i > 0 && "border-t")}>
+                  <div key={p.username} className={cn("flex items-center gap-3 border-zinc-800/80 p-3 transition-colors hover:bg-zinc-900/40 sm:p-4", i > 0 && "border-t")}>
                     <span className="w-8 shrink-0 text-center text-sm font-bold tabular-nums text-zinc-500">{i + 4}</span>
                     <button type="button" onClick={() => openProfile(p.username)} className="focus-visible:outline-none" aria-label={`View @${p.username}'s shelf`}>
                       <Avatar name={p.username} accent={p.accent} size="sm" />

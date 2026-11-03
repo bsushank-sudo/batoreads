@@ -4,13 +4,13 @@
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ArrowRight, BookOpen, Heart, Loader2, Users } from "lucide-react";
+import { ArrowRight, BookOpen, Compass, Heart, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
 import { useApp } from "./ctx";
-import { Avatar, Cover } from "./bits";
+import { Avatar, Cover, EmptyState, SectionHead } from "./bits";
 import { fmtCount, type ProfileSummary } from "./types";
 
 const SORTS = [
@@ -62,14 +62,13 @@ export function DiscoverView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">Discover readers</h1>
-        <p className="max-w-2xl text-sm text-zinc-400">
-          Every reader&apos;s shelf is public — see what they&apos;re reading, borrow ideas for your own list, and like the collections you enjoy. Likes decide the rankings.
-        </p>
-      </div>
+      <SectionHead
+        eyebrow="The community"
+        title="Discover readers"
+        sub={<>Every reader&apos;s shelf is public — see what they&apos;re reading, borrow ideas for your own, and like the collections you enjoy. Likes decide the rankings.</>}
+      />
 
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+      <div className="flex gap-1.5 overflow-x-auto pb-0.5 scroll-thin">
         {SORTS.map(s => (
           <button
             key={s.value}
@@ -93,17 +92,12 @@ export function DiscoverView() {
         </div>
       )}
       {error && (
-        <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <Users className="size-8 text-zinc-600" />
-          <p className="text-sm text-zinc-400">Couldn&apos;t load the community right now.</p>
-          <Button variant="outline" size="sm" onClick={() => changeSort(sort)}>Try again</Button>
-        </div>
+        <EmptyState icon={Compass} title="Couldn’t load the community right now." >
+          <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => changeSort(sort)}>Try again</Button>
+        </EmptyState>
       )}
       {profiles && profiles.length === 0 && (
-        <div className="flex flex-col items-center gap-2 py-16 text-center">
-          <Users className="size-8 text-zinc-600" />
-          <p className="text-sm font-medium text-zinc-300">No readers yet — be the first.</p>
-        </div>
+        <EmptyState icon={Users} title="No readers yet — be the first." sub="Create a free shelf and you’ll appear here for everyone to discover." />
       )}
       {profiles && profiles.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -113,10 +107,10 @@ export function DiscoverView() {
             return (
               <div
                 key={p.username}
-                className="group flex min-w-0 flex-col gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4 transition-all hover:border-orange-500/40 hover:bg-zinc-900/70"
+                className="group flex min-w-0 flex-col gap-3 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-4 transition-colors hover:border-orange-500/40 hover:bg-zinc-900/70"
               >
                 <button type="button" onClick={() => openProfile(p.username)} className="flex items-center gap-3 text-left focus-visible:outline-none">
-                  <Avatar name={p.username} accent={p.accent} />
+                  <Avatar name={p.username} accent={p.accent} className="ring-2 ring-zinc-800 group-hover:ring-orange-500/30" />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5 text-sm font-bold text-zinc-100 group-hover:text-orange-300">
                       @{p.username}
@@ -131,11 +125,11 @@ export function DiscoverView() {
                   type="button"
                   onClick={() => openProfile(p.username)}
                   aria-label={`View @${p.username}'s shelf`}
-                  className="flex h-24 items-center justify-center gap-1.5 rounded-lg border border-zinc-800/70 bg-zinc-950/60 px-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40"
+                  className="flex h-24 items-center justify-center gap-1.5 rounded-lg border border-zinc-800/70 bg-zinc-950/60 px-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/40 group-hover:border-zinc-700/70"
                 >
                   {p.top.length > 0 ? p.top.slice(0, 4).map((t, i) => (
                     <span key={t.id} className={i === 0 ? "" : "-ml-5"}>
-                      <Cover src={t.cover} alt={t.title} className="h-20 w-14 rounded-md border border-zinc-800 object-cover shadow-md" />
+                      <Cover src={t.cover} alt={t.title} className="h-20 w-14 rounded-md border border-zinc-800 object-cover shadow-md transition-transform duration-300 group-hover:scale-[1.02]" />
                     </span>
                   )) : (
                     <span className="flex items-center gap-2 text-xs text-zinc-600"><BookOpen className="size-4" /> Empty shelf</span>
