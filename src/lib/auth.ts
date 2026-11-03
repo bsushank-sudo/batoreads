@@ -61,6 +61,8 @@ export async function getSessionUser(req?: Request) {
   if (!uid || !exp || !sig || sign(`${uid}.${exp}`) !== sig || +exp < Date.now()) return null;
   return db.user.findUnique({
     where: { id: +uid },
-    select: { id: true, username: true, isAdmin: true },
+    // role rides along so getRole() (src/lib/roles.ts) works everywhere a
+    // session is checked — never trust a client-sent role instead of this.
+    select: { id: true, username: true, isAdmin: true, role: true },
   });
 }

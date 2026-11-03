@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
-  ArrowLeft, BookOpen, Crown, EyeOff, Heart, LibraryBig, Loader2, Pencil,
+  ArrowLeft, BookOpen, Crown, EyeOff, Flag, Heart, LibraryBig, Loader2, Pencil,
   Search, ShieldAlert, Trash2, Upload, UserRound, X,
 } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
@@ -21,8 +21,9 @@ import { cn } from "@/lib/utils";
 import { api, HIDE_MINE_KEY, mineKeys, norm } from "./api";
 import { useApp } from "./ctx";
 import { Avatar, EmptyState, MangaCard } from "./bits";
+import { FlagProfileDialog } from "./moderation";
 import {
-  ACCENTS, accentOf, fmtCount, LISTS, listMeta, monthYear, type LibItem, type ListKey, type ProfileSummary,
+  ACCENTS, accentOf, fmtCount, isMod, LISTS, listMeta, monthYear, type LibItem, type ListKey, type ProfileSummary,
 } from "./types";
 
 type Full = { profile: ProfileSummary; items: LibItem[] };
@@ -98,6 +99,10 @@ export function ProfileView({ username, from }: { username: string; from: "home"
   const [editOpen, setEditOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [req, setReq] = useState(0);
+  const [flagOpen, setFlagOpen] = useState(false);
+  // owner removing one manga from this shelf — the pending item drives the
+  // confirm dialog, so there's exactly one dialog for the whole grid
+  const [pendingRemove, setPendingRemove] = useState<LibItem | null>(null);
   // "Hide manga I already have" — viewing preference, remembered per device.
   const [hideMine, setHideMine] = useState(() => {
     try { return localStorage.getItem(HIDE_MINE_KEY) === "1"; } catch { return false; }
@@ -156,6 +161,23 @@ export function ProfileView({ username, from }: { username: string; from: "home"
     } else {
       const d = await r.json().catch(() => ({}) as Record<string, unknown>);
       toast.error(String(d.error || "Couldn't remove that profile"));
+    }
+  };
+
+  /** Owner action: remove a single title from this shelf. Server records the
+   *  removal so the reader's next sync can't re-add it, and leaves them one
+   *  neutral notice. */
+  const removeItem = async () => {
+    if (!pendingRemove) return;
+    const item = pendingRemove;
+    setPendingRemove(null);
+    const r = await api("/api/admin/items", { method: "DELETE", body: JSON.stringify({ username, mangaId: item.id }) });
+    if (r.ok) {
+      toast(`Removed “${item.title}” from @${username}'s shelf`);
+      load();
+    } else {
+      const d = await r.json().catch(() => ({}) as Record<string, unknown>);
+      toast.error(String(d.error || "Couldn't remove that title"));
     }
   };
 
@@ -280,6 +302,18 @@ export function ProfileView({ username, from }: { username: string; from: "home"
                     {busy ? <Loader2 className="size-4 animate-spin" /> : <Heart className={cn("size-4", isLiked && "fill-rose-400 text-rose-400")} />}
                     {isLiked ? "Liked" : "Like shelf"} · {fmtCount(likeCount)}
                   </button>
+                  {/* moderators flag; the owner and other moderators are outside
+                      the moderation system, and you can't flag yourself */}
+                  {isMod(user) && data.profile.role === "user" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300"
+                      onClick={() => setFlagOpen(true)}
+                    >
+                      <Flag className="size-4" /> <span className="hidden sm:inline">Flag profile</span>
+                    </Button>
+                  )}
                   {user?.isAdmin && !data.profile.isAdmin && (
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
@@ -381,12 +415,25 @@ export function ProfileView({ username, from }: { username: string; from: "home"
           {visible.length > 0 ? (
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
               {visible.map(i => (
-                <MangaCard
-                  key={i.id}
-                  item={i}
-                  badge={i.status}
-                  onOpen={() => openDetail({ id: i.id, snap: i })}
-                />
+                <div key={i.id} className="relative">
+                  <MangaCard
+                    item={i}
+                    badge={i.status}
+                    onOpen={() => openDetail({ id: i.id, snap: i })}
+                  />
+                  {/* owner-only: remove this title from the reader's shelf */}
+                  {user?.isAdmin && !self && !data.profile.isAdmin && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${i.title} from this shelf`}
+                      title="Remove from this shelf (owner action)"
+                      onClick={() => setPendingRemove(i)}
+                      className="absolute -right-1.5 -top-1.5 z-10 grid size-7 place-items-center rounded-full border border-zinc-700 bg-zinc-950/95 text-zinc-400 shadow-md transition-colors hover:border-red-500/60 hover:bg-red-500/15 hover:text-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500/50"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
           ) : items.length === 0 ? (
@@ -415,6 +462,27 @@ export function ProfileView({ username, from }: { username: string; from: "home"
           )}
 
           <EditProfileDialog key={`${data.profile.username}-${data.profile.tagline}-${data.profile.accent}`} open={editOpen} onOpenChange={setEditOpen} profile={data.profile} onSaved={load} />
+
+          {/* moderator flag dialog (moderators only, never on owner/mod/self) */}
+          <FlagProfileDialog open={flagOpen} onOpenChange={setFlagOpen} username={username} />
+
+          {/* owner removing one title from this shelf */}
+          <AlertDialog open={!!pendingRemove} onOpenChange={o => { if (!o) setPendingRemove(null); }}>
+            <AlertDialogContent className="border-zinc-800 bg-zinc-950">
+              <AlertDialogHeader>
+                <AlertDialogTitle>Remove “{pendingRemove?.title}” from @{username}&apos;s shelf?</AlertDialogTitle>
+                <AlertDialogDescription className="text-zinc-500">
+                  Owner action: the title disappears from their public shelf and can&apos;t be re-added by a later sync. They&apos;ll see a short neutral notice on their next visit — no reason, no names.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel className="border-zinc-800 bg-zinc-900 hover:bg-zinc-800">Keep it</AlertDialogCancel>
+                <AlertDialogAction className="bg-red-600 font-semibold text-white hover:bg-red-500" onClick={() => void removeItem()}>
+                  Remove title
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </>
       )}
     </div>

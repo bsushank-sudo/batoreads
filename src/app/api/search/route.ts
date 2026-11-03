@@ -15,5 +15,5 @@ export async function GET(req: Request) {
     if (!online.length)
       return NextResponse.json({ error: "MangaDex, AniList and Kitsu are all unreachable right now — try again in a moment" }, { status: 502 });
     return NextResponse.json({ results });
-  });
+  }, "search");
 }

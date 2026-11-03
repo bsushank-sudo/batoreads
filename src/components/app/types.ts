@@ -1,7 +1,10 @@
 // Shared client types + constants for the whole app.
 import { BookOpen, Bookmark, CheckCircle2, type LucideIcon } from "lucide-react";
 
-export type User = { username: string; isAdmin: boolean } | null;
+export type Role = "owner" | "moderator" | "user";
+export type User = { username: string; isAdmin: boolean; role: Role } | null;
+export const isOwner = (u: User) => !!u?.isAdmin;
+export const isMod = (u: User) => !!u && !u.isAdmin && u.role === "moderator";
 
 export const LISTS = [
   { key: "reading", label: "Reading", icon: BookOpen, cls: "border-orange-500/50 bg-orange-500/15 text-orange-300" },
@@ -36,7 +39,7 @@ export type Detail = {
 };
 
 export type ProfileSummary = {
-  username: string; tagline: string; accent: string; isAdmin: boolean; likes: number;
+  username: string; tagline: string; accent: string; isAdmin: boolean; role: Role; likes: number;
   itemCount: number; joinedAt: string;
   top: { id: string; title: string; cover: string | null; rating: number | null }[];
   liked: boolean;
@@ -52,7 +55,11 @@ export type View =
   | { name: "discover" }
   | { name: "rankings" }
   | { name: "mylib" }
-  | { name: "profile"; username: string; from: "home" | "discover" | "rankings" | "mylib" };
+  | { name: "profile"; username: string; from: "home" | "discover" | "rankings" | "mylib" }
+  // owner-only / moderator-only views — the hash exists for everyone, but
+  // the views check the session role AND the APIs behind them 403 anyway
+  | { name: "dashboard" }
+  | { name: "moderation" };
 
 export const STATUS_LABEL: Record<string, string> = {
   ongoing: "Ongoing", completed: "Completed", cancelled: "Cancelled",

@@ -71,5 +71,5 @@ export async function POST(req: Request) {
       status: normStatus(m.status),
     }]);
     return NextResponse.json({ cards });
-  });
+  }, "import");
 }

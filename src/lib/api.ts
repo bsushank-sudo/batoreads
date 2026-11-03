@@ -62,14 +62,25 @@ export function infraError(err: unknown): NextResponse | null {
  * Wrap a route handler body: infrastructure failures become friendly JSON,
  * anything unexpected is logged and returns a clean 500 (still JSON, never an
  * HTML error page the client can't parse).
+ *
+ * Pass the route name as the second argument ("profiles", "me", "auth"…):
+ * production runtime logs (Vercel) then show `[api:profiles] …` so the true
+ * cause of every 503/500 is attributable to its endpoint. Both branches log
+ * the underlying error — the response stays friendly, the log stays truthful,
+ * so a misleading status can never hide what actually happened.
  */
-export async function handle(fn: () => Promise<NextResponse>): Promise<NextResponse> {
+export async function handle(fn: () => Promise<NextResponse>, label = "api"): Promise<NextResponse> {
   try {
     return await fn();
   } catch (err) {
     const infra = infraError(err);
-    if (infra) return infra;
-    console.error("[api] unhandled:", err);
+    if (infra) {
+      // Environment/DB problem (503 family, incl. 409 username collision) —
+      // log the raw error so the platform log names the real cause.
+      console.error(`[api:${label}] infrastructure error (→ ${infra.status}):`, err);
+      return infra;
+    }
+    console.error(`[api:${label}] unhandled error (→ 500):`, err);
     return jsonError("Server error — please try again in a moment", 500);
   }
 }

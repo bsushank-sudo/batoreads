@@ -11,11 +11,16 @@ datasource db {
 // Each user's library is a set of Item rows (tiny text snapshots of manga the
 // user added — the covers/descriptions themselves always stream from the
 // public APIs, nothing is downloaded or stored here).
+//
+// role: "user" (default, existing accounts unchanged) | "moderator".
+// isAdmin remains the single-owner marker; role="moderator" grants only the
+// light moderation abilities (flagging profiles) — never owner powers.
 model User {
   id        Int      @id @default(autoincrement())
   username  String   @unique
   password  String
   isAdmin   Boolean  @default(false)
+  role      String   @default("user")
   tagline   String   @default("")
   accent    String   @default("orange")
   likes     Int      @default(0)
@@ -23,6 +28,11 @@ model User {
   items     Item[]
   gives     Like[]   @relation("LikeGiver")
   receives  Like[]   @relation("LikeReceiver")
+  flagsMade     Flag[]       @relation("FlagReporter")
+  flagsReceived Flag[]       @relation("FlagTarget")
+  modActions    ModAction[]
+  removedItems  RemovedItem[]
+  notices       Notice[]
 }
 
 // A manga in a user's library. mangaId is the public-API id (MangaDex uuid,
@@ -68,4 +78,67 @@ model Announcement {
   message   String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// A moderator flagging a profile for the owner to review. Stores only what
+// the privacy model allows: user ids (rendered as usernames), a short reason
+// and timestamps — nothing else.
+model Flag {
+  id         Int       @id @default(autoincrement())
+  targetId   Int
+  reporterId Int
+  reason     String
+  status     String    @default("open") // open | resolved | dismissed
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+  target     User      @relation("FlagTarget", fields: [targetId], references: [id], onDelete: Cascade)
+  reporter   User      @relation("FlagReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([reporterId])
+}
+
+// Short moderation audit trail: who did what to whom, when. targetUsername is
+// a plain string (not a relation) so the log stays truthful even after the
+// target account is deleted.
+model ModAction {
+  id            Int      @id @default(autoincrement())
+  actorId       Int
+  action        String // e.g. "flag", "resolve_flag", "dismiss_flag", "set_role", "delete_account", "remove_item"
+  targetUsername String
+  detail        String?
+  createdAt     DateTime @default(now())
+  actor         User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([createdAt])
+}
+
+// A title the owner removed from a user's shelf. The user's device is the
+// library's source of truth and re-syncs its full list on every change —
+// without this record, a later sync would silently re-add the removed title.
+// PUT /api/me skips anything matching (by id or normalised title), and the
+// client drops it from the device copy once it sees the removal.
+model RemovedItem {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  mangaId   String
+  title     String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, mangaId])
+}
+
+// A one-shot neutral notice shown to a user on their next visit (e.g. "a
+// manga was removed from your shelf by the site owner"). No reason, no
+// moderator name — just the fact. Marked seen by the client once shown.
+model Notice {
+  id        Int       @id @default(autoincrement())
+  userId    Int
+  message   String
+  createdAt DateTime  @default(now())
+  seenAt    DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, seenAt])
 }

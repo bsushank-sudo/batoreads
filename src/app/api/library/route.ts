@@ -28,7 +28,7 @@ export async function GET() {
       items: items.map(toItemDTO),
       stats: { readers, tracked, likes },
     });
-  });
+  }, "library");
 }
 
 export async function POST(req: Request) {
@@ -50,7 +50,7 @@ export async function POST(req: Request) {
       create: { userId: admin.id, mangaId: id, title: detail.title, cover: detail.cover, year: detail.year, mstatus: detail.status, status: "reading" },
     });
     return NextResponse.json(toItemDTO(row));
-  });
+  }, "library");
 }
 
 export async function DELETE(req: Request) {
@@ -61,5 +61,5 @@ export async function DELETE(req: Request) {
     const admin = await owner();
     if (admin) await db.item.deleteMany({ where: { userId: admin.id, mangaId: id } }).catch(() => {});
     return NextResponse.json({ ok: true });
-  });
+  }, "library");
 }

@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { clearSession, getSessionUser } from "@/lib/auth";
-import { ACCENT_KEYS, cleanItem, toItemDTO } from "@/lib/profiles";
+import { getRole } from "@/lib/roles";
+import { ACCENT_KEYS, cleanItem, normTitle, toItemDTO } from "@/lib/profiles";
 import { handle } from "@/lib/api";
 
 // /api/me — the signed-in reader's own profile + library.
@@ -12,21 +13,28 @@ export async function GET(req: Request) {
   return handle(async () => {
     const user = await getSessionUser(req);
     if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
-    const [full, items, likes] = await Promise.all([
+    const [full, items, likes, notices, removed] = await Promise.all([
       db.user.findUnique({ where: { id: user.id } }),
       db.item.findMany({ where: { userId: user.id }, orderBy: { addedAt: "desc" } }),
       db.like.findMany({ where: { giverId: user.id }, include: { receiver: { select: { username: true } } } }),
+      db.notice.findMany({ where: { userId: user.id, seenAt: null }, orderBy: { createdAt: "desc" } }),
+      db.removedItem.findMany({ where: { userId: user.id }, select: { mangaId: true, title: true } }),
     ]);
     if (!full) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
     return NextResponse.json({
       profile: {
         username: full.username, tagline: full.tagline, accent: full.accent,
-        isAdmin: full.isAdmin, likes: full.likes, joinedAt: full.createdAt.toISOString(),
+        isAdmin: full.isAdmin, role: getRole(full), likes: full.likes, joinedAt: full.createdAt.toISOString(),
       },
       items: items.map(toItemDTO),
       liked: likes.map(l => l.receiver.username),
+      // one-shot neutral notices (e.g. owner removed a manga) — shown once
+      notices: notices.map(n => ({ id: n.id, message: n.message })),
+      // titles the owner removed: the client drops them from its device copy,
+      // and PUT below refuses to re-add them no matter what the device sends
+      removed: removed.map(r => ({ id: r.mangaId, title: r.title })),
     });
-  });
+  }, "me");
 }
 
 export async function PATCH(req: Request) {
@@ -34,12 +42,17 @@ export async function PATCH(req: Request) {
     const user = await getSessionUser(req);
     if (!user) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
     const body = await req.json().catch(() => ({}) as Record<string, unknown>);
+    if (body.noticeSeen === true) {
+      // the client showed the pending notices — mark them read
+      await db.notice.updateMany({ where: { userId: user.id, seenAt: null }, data: { seenAt: new Date() } });
+      return NextResponse.json({ ok: true });
+    }
     const data: { tagline?: string; accent?: string } = {};
     if (typeof body.tagline === "string") data.tagline = body.tagline.trim().slice(0, 90);
     if (typeof body.accent === "string" && (ACCENT_KEYS as readonly string[]).includes(body.accent)) data.accent = body.accent;
     await db.user.update({ where: { id: user.id }, data });
     return NextResponse.json({ ok: true });
-  });
+  }, "me");
 }
 
 export async function PUT(req: Request) {
@@ -56,7 +69,12 @@ export async function PUT(req: Request) {
       const c = cleanItem(r);
       if (c) map.set(c.id, c);
     }
-    const items = [...map.values()].slice(0, 500);
+    // owner-removed titles never come back: match by id AND normalised title
+    // (the same manga can sit on a shelf under a different source's id)
+    const removedRows = await db.removedItem.findMany({ where: { userId: user.id } });
+    const removedIds = new Set(removedRows.map(r => r.mangaId));
+    const removedTitles = new Set(removedRows.map(r => normTitle(r.title)).filter(Boolean));
+    const items = [...map.values()].filter(i => !removedIds.has(i.id) && !removedTitles.has(normTitle(i.title))).slice(0, 500);
     await db.$transaction([
       db.item.deleteMany({ where: { userId: user.id } }),
       db.item.createMany({
@@ -67,7 +85,7 @@ export async function PUT(req: Request) {
       }),
     ]);
     return NextResponse.json({ ok: true, count: items.length });
-  });
+  }, "me");
 }
 
 export async function DELETE(req: Request) {
@@ -83,5 +101,5 @@ export async function DELETE(req: Request) {
     ]);
     await clearSession();
     return NextResponse.json({ ok: true });
-  });
+  }, "me");
 }

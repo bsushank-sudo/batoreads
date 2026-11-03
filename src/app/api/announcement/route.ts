@@ -15,7 +15,7 @@ export async function GET() {
     return NextResponse.json({
       announcement: row ? { message: row.message, updatedAt: row.updatedAt.toISOString() } : null,
     });
-  });
+  }, "announcement");
 }
 
 export async function PUT(req: Request) {
@@ -33,7 +33,7 @@ export async function PUT(req: Request) {
       create: { id: 1, message },
     });
     return NextResponse.json({ announcement: { message: row.message, updatedAt: row.updatedAt.toISOString() } });
-  });
+  }, "announcement");
 }
 
 export async function DELETE(req: Request) {
@@ -42,5 +42,5 @@ export async function DELETE(req: Request) {
     if (!user?.isAdmin) return NextResponse.json({ error: "Owner only" }, { status: 403 });
     await db.announcement.deleteMany({ where: { id: 1 } });
     return NextResponse.json({ ok: true });
-  });
+  }, "announcement");
 }

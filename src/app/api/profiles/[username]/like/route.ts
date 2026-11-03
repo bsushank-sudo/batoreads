@@ -28,5 +28,5 @@ export async function POST(req: Request, { params }: { params: Promise<{ usernam
       db.user.update({ where: { id: target.id }, data: { likes: { increment: 1 } } }),
     ]);
     return NextResponse.json({ liked: true, likes: target.likes + 1 });
-  });
+  }, "profile-like");
 }

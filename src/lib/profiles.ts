@@ -1,10 +1,16 @@
 // Shared profile payload helpers used by /api/profiles* and /api/me.
 import { db } from "@/lib/db";
+import { getRole } from "@/lib/roles";
 import { ID_RE } from "@/lib/sources";
 
 export const ACCENT_KEYS = ["orange", "amber", "rose", "red", "emerald", "lime", "fuchsia", "zinc"] as const;
 export type Accent = (typeof ACCENT_KEYS)[number];
 export const STATUS_KEYS = new Set(["reading", "planned", "completed"]);
+
+/** Server-side twin of the client `norm()` (src/components/app/api.ts):
+ *  lowercase + strip everything but a-z0-9. Identity across manga sources is
+ *  normalised title (+ year), never the raw id — keep both in sync. */
+export const normTitle = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 export type ItemDTO = {
   id: string; // manga id (MangaDex uuid / anilist:N / kitsu:N)
@@ -22,6 +28,7 @@ export type ProfileDTO = {
   tagline: string;
   accent: string;
   isAdmin: boolean;
+  role: "owner" | "moderator" | "user";
   likes: number;
   itemCount: number;
   joinedAt: string;
@@ -78,6 +85,7 @@ export async function profileSummaries(sort: "likes" | "new" | "items", viewerId
     tagline: u.tagline,
     accent: u.accent,
     isAdmin: u.isAdmin,
+    role: getRole(u),
     likes: u.likes,
     itemCount: u._count.items,
     joinedAt: u.createdAt.toISOString(),

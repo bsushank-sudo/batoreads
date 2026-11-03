@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  BookOpen, Compass, Crown, LibraryBig, Loader2, LogOut, Megaphone, Plus, ShieldCheck, Trophy, UserRound,
+  BookOpen, Compass, Crown, Flag, LayoutDashboard, LibraryBig, Loader2, LogOut, Megaphone, Plus, ShieldCheck, Trophy, UserRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -29,12 +29,14 @@ import { ImportDialog } from "@/components/app/import";
 import { DetailDialog } from "@/components/app/detail";
 import { HomeView } from "@/components/app/home";
 import { DiscoverView } from "@/components/app/discover";
+import { DashboardView } from "@/components/app/dashboard";
+import { ModerationView } from "@/components/app/moderation";
 import { RankingsView } from "@/components/app/leaderboard";
 import { ProfileView } from "@/components/app/profile";
 import { MyLibraryView } from "@/components/app/mylib";
 import { DownloadsBar } from "@/components/app/downloads";
 import { BackToTop } from "@/components/app/bits";
-import { listMeta, type Announcement, type LibItem, type ListKey, type SearchCard, type ShelfOwner, type User, type View } from "@/components/app/types";
+import { listMeta, isMod, type Announcement, type LibItem, type ListKey, type SearchCard, type ShelfOwner, type User, type View } from "@/components/app/types";
 
 type CardSnap = Pick<SearchCard, "id" | "title" | "cover" | "year" | "status">;
 type ItemDTO = Parameters<typeof fromDTO>[0];
@@ -62,6 +64,9 @@ const hashToView = (h: string): View => {
     return username ? { name: "profile", username, from: "discover" } : { name: "discover" };
   }
   if (s === "discover" || s === "rankings" || s === "mylib") return { name: s } as View;
+  // owner/moderator views: the render layer checks the session role, and the
+  // APIs behind them 403 anyway — a shared #dashboard link is safe for anyone
+  if (s === "dashboard" || s === "moderation") return { name: s } as View;
   return { name: "home" }; // "", "#home" or anything unknown
 };
 
@@ -74,6 +79,10 @@ const NAV = [
   { name: "rankings", label: "Rankings", short: "Rankings", icon: Trophy },
   { name: "mylib", label: "My Shelf", short: "Mine", icon: LibraryBig },
 ] as const;
+// The owner's Dashboard joins the main nav + mobile tab bar (5th tab); the
+// moderator's Moderation view lives in the user menu — it's a small utility
+// view, not a everyday destination.
+const OWNER_NAV = { name: "dashboard", label: "Dashboard", short: "Admin", icon: LayoutDashboard } as const;
 
 function Navbar() {
   const { user, view, setView, openProfile, setAuthOpen, setAddOpen, setAnnOpen, logout } = useApp();
@@ -98,7 +107,7 @@ function Navbar() {
             (at 640–768px the four tabs + logo + sign-in don't fit — they used
             to get clipped at the right edge, which read as "cut off"). */}
         <nav className="scroll-thin mx-1 hidden flex-1 items-center gap-1 overflow-x-auto md:flex" aria-label="Main">
-          {NAV.map(n => {
+          {[...NAV, ...(user?.isAdmin ? [OWNER_NAV] : [])].map(n => {
             const active = view.name === n.name;
             return (
               <button
@@ -140,6 +149,16 @@ function Navbar() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="border-zinc-800 bg-zinc-900">
                 {user.isAdmin && (
+                  <DropdownMenuItem onClick={() => setView({ name: "dashboard" })} className="text-zinc-200">
+                    <LayoutDashboard className="size-4" /> Dashboard
+                  </DropdownMenuItem>
+                )}
+                {isMod(user) && (
+                  <DropdownMenuItem onClick={() => setView({ name: "moderation" })} className="text-zinc-200">
+                    <Flag className="size-4" /> Moderation
+                  </DropdownMenuItem>
+                )}
+                {user.isAdmin && (
                   <DropdownMenuItem onClick={() => setAnnOpen(true)} className="text-zinc-200">
                     <Megaphone className="size-4" /> Announcement
                   </DropdownMenuItem>
@@ -164,16 +183,18 @@ function Navbar() {
 }
 
 /** Bottom tab bar for phones + small tablets — the four main views live in
- *  the thumb zone. Hidden from `md:` up, where the inline header nav appears. */
+ *  the thumb zone (the owner's Dashboard joins as a fifth tab). Hidden from
+ *  `md:` up, where the inline header nav appears. */
 function MobileTabBar() {
-  const { view, setView } = useApp();
+  const { user, view, setView } = useApp();
+  const tabs = [...NAV, ...(user?.isAdmin ? [OWNER_NAV] : [])];
   return (
     <nav
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 select-none border-t border-zinc-800/70 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
     >
-      <div className="mx-auto grid max-w-md grid-cols-4">
-        {NAV.map(n => {
+      <div className={cn("mx-auto grid max-w-md", user?.isAdmin ? "grid-cols-5" : "grid-cols-4")}>
+        {tabs.map(n => {
           const active = view.name === n.name;
           return (
             <button
@@ -541,6 +562,8 @@ export default function Home() {
     // server mirror (also confirms the session is still alive)
     let serverItems: LibItem[] = [];
     let serverLiked: string[] = [];
+    let notices: { id: number; message: string }[] = [];
+    let removed: { id: string; title: string }[] = [];
     try {
       const r = await api("/api/me");
       if (r.status === 401) {
@@ -553,14 +576,38 @@ export default function Home() {
         const d = await r.json();
         serverItems = (d.items ?? []).map(fromDTO);
         serverLiked = d.liked ?? [];
+        notices = d.notices ?? [];
+        removed = d.removed ?? [];
       }
     } catch { /* server unreachable — device copy still works */ }
     setLiked(new Set(serverLiked));
     localStorage.setItem(LIKED_KEY(u.username), JSON.stringify(serverLiked));
 
-    // device copy (new format)
+    // Owner-removed titles never come back: drop them from both copies (id
+    // AND normalised title — the same manga can live under a different
+    // source's id), and show the one-shot neutral notices once.
+    const removedIds = new Set(removed.map(r => r.id));
+    const removedTitles = new Set(removed.map(r => norm(r.title)).filter(Boolean));
+    const isRemoved = (i: LibItem) => removedIds.has(i.id) || removedTitles.has(norm(i.title));
+    if (removed.length) {
+      serverItems = serverItems.filter(i => !isRemoved(i));
+      // the device copy is the master, so its copy must drop them too
+      try {
+        const rawLocal: LibItem[] = JSON.parse(localStorage.getItem(LIB_KEY(u.username)) || "[]");
+        const kept = rawLocal.filter(i => !isRemoved(i));
+        if (kept.length !== rawLocal.length) localStorage.setItem(LIB_KEY(u.username), JSON.stringify(kept));
+      } catch { /* corrupt local copy — the parse below re-reads it */ }
+    }
+    if (notices.length) {
+      for (const n of notices) toast(n.message, { duration: 9000 });
+      void api("/api/me", { method: "PATCH", body: JSON.stringify({ noticeSeen: true }) });
+    }
+
+    // device copy (new format) — read AFTER the removed-item purge above so
+    // a fresh parse never resurrects an owner-removed title
     let local: LibItem[] = [];
     try { local = JSON.parse(localStorage.getItem(LIB_KEY(u.username)) || "[]"); } catch { /* corrupt JSON — ignore */ }
+    local = local.filter(i => !isRemoved(i));
 
     // pre-community format: {reading: [ids], planned: [...], completed: [...]}
     let legacy: Partial<Record<ListKey, string[]>> | null = null;
@@ -760,6 +807,11 @@ export default function Home() {
               {view.name === "rankings" && <RankingsView />}
               {view.name === "mylib" && <MyLibraryView />}
               {view.name === "profile" && <ProfileView key={view.username} username={view.username} from={view.from} />}
+              {/* role-gated views: a shared #dashboard / #moderation hash for
+                  anyone else just falls through to The Shelf — and the APIs
+                  behind these views 403 regardless */}
+              {view.name === "dashboard" && (user?.isAdmin ? <DashboardView /> : <HomeView />)}
+              {view.name === "moderation" && (isMod(user) ? <ModerationView /> : <HomeView />)}
             </div>
           )}
         </main>
@@ -789,7 +841,7 @@ export default function Home() {
                 <p className="mt-2.5 flex max-w-sm items-start gap-2 text-xs leading-relaxed text-zinc-500">
                   <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-400" aria-hidden />
                   <span>
-                    No email, no trackers, no personal data — accounts &amp; shelves live on your device; only your public shelf syncs so others can discover you. Delete your account and it&apos;s all gone.
+                    No email, no trackers, no personal data — accounts &amp; shelves live on your device; only your public shelf syncs so others can discover you. Moderators can flag profiles, and the owner can remove content or accounts that break the community rules. Delete your account and it&apos;s all gone.
                   </span>
                 </p>
               </div>
