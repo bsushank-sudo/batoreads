@@ -6,10 +6,17 @@ import { APP_VERSION } from "@/lib/version";
 // /api/health — deployment self-diagnosis.
 //
 // Open this on your deployed site whenever something misbehaves: it reports
-// the environment and does a real database round-trip, turning "Something
-// went wrong" into an exact, actionable answer (missing env vars, unreachable
-// database, missing tables, empty seed…).
-export async function GET() {
+// the environment, does a real database round-trip and probes the community
+// directory endpoint — turning "Something went wrong" into an exact,
+// actionable answer (missing env vars, unreachable database, missing tables,
+// a broken deployed route…).
+
+// The health check must reflect the moment it is opened, never a cached or
+// prerendered answer (the /api/profiles 405 incident taught us not to
+// leave route caching behaviour to chance).
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
   const checks: Record<string, unknown> = {};
   const advice: string[] = [];
   const onVercel = !!process.env.VERCEL;
@@ -66,6 +73,55 @@ export async function GET() {
   } else if (dbOk && users === 0) {
     advice.push("The database works but has no accounts — sign up, or run the seed once: `DATABASE_URL=\"…\" node scripts/seed.mjs`.");
   }
+
+  // ---- community directory probe -----------------------------------------
+  // Born from the production 405 incident: the deployed build served
+  // GET /api/profiles as "405 Method Not Allowed" while every other route —
+  // including /api/profiles/<username>! — worked, and the same code built
+  // clean everywhere. Something was wrong with exactly that deployed route
+  // module, and nothing on the surface could say what. So health now asks
+  // the route itself, from inside the deployment, and reports the exact
+  // truth: `get` = what a browser gets, and when it isn't 200, `allow` = the
+  // HTTP methods the deployed module actually exports (Next auto-answers
+  // 405 for any method it doesn't — an `allow` without GET is the exact
+  // fingerprint of the incident).
+  let directory: Record<string, unknown> = { skipped: "probe failed before it could run" };
+  try {
+    const origin = new URL(req.url).origin;
+    const gr = await fetch(`${origin}/api/profiles`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    directory = { get: gr.status };
+    if (gr.status !== 200) {
+      // Also ask which methods the deployed module exports — this is what
+      // tells a broken module (no GET in `allow`) apart from a routing/infra
+      // problem (404 for OPTIONS too, or an error before any route matched).
+      const or = await fetch(`${origin}/api/profiles`, {
+        method: "OPTIONS",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+      directory = { get: gr.status, options: or.status, allow: or.headers.get("allow") };
+    }
+    if (gr.status === 405 || gr.status === 404) {
+      advice.push(
+        "The community directory endpoint /api/profiles is broken in this deployment " +
+        (gr.status === 405
+          ? "(its deployed module has no GET export). "
+          : "(its deployed route is missing). ") +
+        "The app heals itself by falling back to /api/directory, so Discover and Rankings keep working. " +
+        "To repair the original: in your GitHub project folder delete the src/app/api/profiles folder, " +
+        "re-copy it from the latest release zip, commit and push.",
+      );
+    }
+  } catch (err) {
+    directory = {
+      error: err instanceof Error ? err.message.split("\n")[0].slice(0, 200) : "probe failed",
+      note: "the function could not call itself — this only matters if Discover also fails",
+    };
+  }
+  checks.directory = directory;
 
   // Critical health = database reachable + DATABASE_URL set. A missing
   // AUTH_SECRET is degraded-but-working (sessions fall back to a derived key),

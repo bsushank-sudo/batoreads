@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { api } from "./api";
+import { fetchDirectory } from "./api";
 import { downloadCsv, slug } from "./csv";
 import { useApp } from "./ctx";
 import { Avatar, Cover, EmptyState, SectionHead, StickyControls } from "./bits";
@@ -124,19 +124,22 @@ export function DiscoverView() {
 
   useEffect(() => {
     let alive = true;
-    api(`/api/profiles?sort=${sort}${genre ? `&genre=${encodeURIComponent(genre)}` : ""}`)
+    fetchDirectory(`?sort=${sort}${genre ? `&genre=${encodeURIComponent(genre)}` : ""}`)
       .then(async r => {
         // Unparseable body (e.g. an HTML error page) must degrade to the
-        // generic failure, never throw past the catch below.
-        const d: ProfilesRes | null = await r.json().catch(() => null);
+        // generic failure, never throw past the catch below. r === null means
+        // the request never reached the site (network error).
+        const d: ProfilesRes | null = r ? await r.json().catch(() => null) : null;
         if (!alive) return;
-        if (r.ok && Array.isArray(d?.profiles)) {
+        if (r && r.ok && Array.isArray(d?.profiles)) {
           setProfiles(d!.profiles);
           setGenreCounts(d!.genreCounts ?? {});
           setMineCount(d!.mineCount ?? null);
         } else {
           setError(true);
-          setFail({ status: r.status, msg: (d && "error" in d) ? String(d.error) : null });
+          setFail(r
+            ? { status: r.status, msg: (d && "error" in d) ? String(d.error) : null }
+            : { status: 0, msg: null }); // null = network-level failure
         }
       })
       .catch(() => { if (alive) { setError(true); setFail({ status: 0, msg: null }); } });

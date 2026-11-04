@@ -8,7 +8,7 @@ import { ArrowRight, Heart, Trophy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { api } from "./api";
+import { fetchDirectory } from "./api";
 import { useApp } from "./ctx";
 import { Avatar, Cover, EmptyState, SectionHead } from "./bits";
 import { fmtCount, monthYear, type ProfileSummary } from "./types";
@@ -36,8 +36,8 @@ export function RankingsView() {
 
   useEffect(() => {
     let alive = true;
-    api("/api/profiles?sort=likes")
-      .then(r => r.json())
+    fetchDirectory("?sort=likes")
+      .then(r => (r ? r.json() : Promise.reject(new Error("network"))))
       .then((d: { profiles?: ProfileSummary[] }) => {
         if (!alive) return;
         if (Array.isArray(d.profiles)) setProfiles(d.profiles);
