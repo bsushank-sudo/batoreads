@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { clearSession, getSessionUser } from "@/lib/auth";
 import { getRole } from "@/lib/roles";
-import { ACCENT_KEYS, cleanItem, normTitle, toItemDTO } from "@/lib/profiles";
+import { encodeVocab } from "@/lib/genres";
+import { ACCENT_KEYS, cleanItem, encodeGenres, normTitle, parseGenres, toItemDTO } from "@/lib/profiles";
 import { handle } from "@/lib/api";
 
 // /api/me — the signed-in reader's own profile + library.
@@ -25,6 +26,7 @@ export async function GET(req: Request) {
       profile: {
         username: full.username, tagline: full.tagline, accent: full.accent,
         isAdmin: full.isAdmin, role: getRole(full), likes: full.likes, joinedAt: full.createdAt.toISOString(),
+        genres: parseGenres(full.genres),
       },
       items: items.map(toItemDTO),
       liked: likes.map(l => l.receiver.username),
@@ -47,9 +49,12 @@ export async function PATCH(req: Request) {
       await db.notice.updateMany({ where: { userId: user.id, seenAt: null }, data: { seenAt: new Date() } });
       return NextResponse.json({ ok: true });
     }
-    const data: { tagline?: string; accent?: string } = {};
+    const data: { tagline?: string; accent?: string; genres?: string } = {};
     if (typeof body.tagline === "string") data.tagline = body.tagline.trim().slice(0, 90);
     if (typeof body.accent === "string" && (ACCENT_KEYS as readonly string[]).includes(body.accent)) data.accent = body.accent;
+    // Favourite genres: always the FULL array (validated against the shared
+    // vocabulary, capped at 5 — see src/lib/genres.ts); sending [] clears all.
+    if (Array.isArray(body.genres)) data.genres = encodeGenres(body.genres);
     await db.user.update({ where: { id: user.id }, data });
     return NextResponse.json({ ok: true });
   }, "me");
@@ -80,7 +85,10 @@ export async function PUT(req: Request) {
       db.item.createMany({
         data: items.map(i => ({
           userId: user.id, mangaId: i.id, title: i.title, cover: i.cover, year: i.year,
-          mstatus: i.mstatus, status: i.status, rating: i.rating, addedAt: new Date(i.addedAt),
+          mstatus: i.mstatus, status: i.status, rating: i.rating,
+          // the title's genres, already vocabulary-validated by cleanItem
+          tags: encodeVocab(i.genres),
+          addedAt: new Date(i.addedAt),
         })),
       }),
     ]);

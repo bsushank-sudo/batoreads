@@ -45,10 +45,16 @@ export async function copyText(text: string) {
 }
 
 /** Server DTO (ISO addedAt) -> client LibItem (epoch ms). */
-export function fromDTO(d: { id: string; title: string; cover: string | null; year: number | null; mstatus: string | null; status: string; rating: number | null; addedAt: string }): LibItem {
+export function fromDTO(d: { id: string; title: string; cover: string | null; year: number | null; mstatus: string | null; status: string; rating: number | null; genres?: string[]; addedAt: string }): LibItem {
   return {
     id: d.id, title: d.title, cover: d.cover, year: d.year, mstatus: d.mstatus,
     status: d.status as ListKey, rating: d.rating, addedAt: new Date(d.addedAt).getTime(),
+    // An empty server list is treated as "not resolved yet": the device copy
+    // is the master, and a [] that came from a never-backfilled mirror (or a
+    // brand-new device restore) should be looked up again, not trusted as a
+    // final "no genres". Genuinely-empty results land in the device copy as
+    // [] and are never re-asked.
+    genres: d.genres && d.genres.length ? d.genres : undefined,
   };
 }
 

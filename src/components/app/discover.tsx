@@ -1,16 +1,24 @@
-// Discover: browse every reader's shelf. Cards show a cover mosaic, stats and
-// a like button; clicking one opens the full public profile.
+// Discover: browse every reader's shelf. Cards show a cover mosaic, stats,
+// genre badges and a like button; clicking one opens the full public profile.
+// A sticky bar carries the reader search (username/tagline, filtered right
+// here in the page — no extra API call) and two dropdowns: the taste filter
+// (a favourite genre, or "My taste" for readers who share your favourites)
+// and the sort. The current list — search and filters included — exports to
+// CSV without a single extra request.
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ArrowRight, BookOpen, Compass, Heart, Users } from "lucide-react";
+import { ArrowRight, BookOpen, Compass, Download, Heart, Search, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
+import { downloadCsv, slug } from "./csv";
 import { useApp } from "./ctx";
-import { Avatar, Cover, EmptyState, SectionHead } from "./bits";
+import { Avatar, Cover, EmptyState, SectionHead, StickyControls } from "./bits";
 import { fmtCount, type ProfileSummary } from "./types";
 
 const SORTS = [
@@ -19,10 +27,68 @@ const SORTS = [
   { value: "items", label: "Most manga" },
 ] as const;
 
+type ProfilesRes = { profiles?: ProfileSummary[]; genreCounts?: Record<string, number>; mineCount?: number | null };
+
+/** The taste dropdown: All genres, the viewer's "My taste" shortcut (when
+ *  they've picked favourites), then every genre in the community with its
+ *  reader count, most popular first. The selected option mirrors into the
+ *  trigger, counts included. */
+function GenreSelect({ value, onValueChange, options, mineCount, triggerCls }: {
+  value: string | null; // null = everyone
+  onValueChange: (v: string | null) => void;
+  options: [string, number][];
+  mineCount: number | null;
+  triggerCls: string;
+}) {
+  return (
+    <Select value={value ?? "all"} onValueChange={v => onValueChange(v === "all" ? null : v)}>
+      <SelectTrigger aria-label="Filter readers by taste" className={triggerCls}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className="max-h-72 border-zinc-800 bg-zinc-900">
+        <SelectItem value="all">All genres</SelectItem>
+        {mineCount != null && (
+          <SelectItem value="mine" title="Readers who share at least one of your favourite genres">
+            <Heart className="size-3.5" /> My taste <span className="text-zinc-500">· {mineCount}</span>
+          </SelectItem>
+        )}
+        {options.map(([g, n]) => (
+          <SelectItem key={g} value={g}>
+            {g} <span className="text-zinc-500">· {n}</span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** The sort dropdown (same shape as the taste one so they read as a pair). */
+function SortSelect({ value, onValueChange, triggerCls }: {
+  value: (typeof SORTS)[number]["value"];
+  onValueChange: (v: (typeof SORTS)[number]["value"]) => void;
+  triggerCls: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onValueChange}>
+      <SelectTrigger aria-label="Sort readers" className={triggerCls}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className="border-zinc-800 bg-zinc-900">
+        {SORTS.map(s => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function DiscoverView() {
   const { user, setAuthOpen, openProfile, liked, likeToggle } = useApp();
   const [sort, setSort] = useState<(typeof SORTS)[number]["value"]>("likes");
+  // null = everyone; "mine" = taste-mates of the viewer; otherwise a genre name
+  const [genre, setGenre] = useState<string | null>(null);
+  const [q, setQ] = useState("");
   const [profiles, setProfiles] = useState<ProfileSummary[] | null>(null);
+  const [genreCounts, setGenreCounts] = useState<Record<string, number> | null>(null);
+  const [mineCount, setMineCount] = useState<number | null>(null);
   const [error, setError] = useState(false);
   const [req, setReq] = useState(0);
 
@@ -34,18 +100,54 @@ export function DiscoverView() {
     setReq(n => n + 1);
   };
 
+  // dropdown semantics — no toggle: picking is explicit, "All genres" clears
+  const changeGenre = (g: string | null) => {
+    if (g === genre) return;
+    setGenre(g);
+    setProfiles(null);
+    setError(false);
+    setReq(n => n + 1);
+  };
+
+  const retry = () => {
+    setProfiles(null);
+    setError(false);
+    setReq(n => n + 1);
+  };
+
   useEffect(() => {
     let alive = true;
-    api(`/api/profiles?sort=${sort}`)
+    api(`/api/profiles?sort=${sort}${genre ? `&genre=${encodeURIComponent(genre)}` : ""}`)
       .then(r => r.json())
-      .then((d: { profiles?: ProfileSummary[] }) => {
+      .then((d: ProfilesRes) => {
         if (!alive) return;
-        if (Array.isArray(d.profiles)) setProfiles(d.profiles);
-        else setError(true);
+        if (Array.isArray(d.profiles)) {
+          setProfiles(d.profiles);
+          setGenreCounts(d.genreCounts ?? {});
+          setMineCount(d.mineCount ?? null);
+        } else setError(true);
       })
       .catch(() => { if (alive) setError(true); });
     return () => { alive = false; };
-  }, [sort, req]);
+  }, [sort, genre, req]);
+
+  // genre options only make sense once someone has favourites picked: show
+  // genres that exist in the community (most popular first), plus the
+  // viewer's own "My taste" shortcut when they've picked favourites
+  const genreOptions = useMemo(
+    () => Object.entries(genreCounts ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
+    [genreCounts],
+  );
+  const showGenreSelect = genreOptions.length > 0 || mineCount != null;
+
+  // reader search: username + tagline, client-side over the fetched list —
+  // the same privacy story as the shelf search (nothing extra leaves the page)
+  const needle = q.trim().toLowerCase();
+  const shown = useMemo(() => {
+    if (!profiles || !needle) return profiles;
+    return profiles.filter(p =>
+      p.username.toLowerCase().includes(needle) || (p.tagline || "").toLowerCase().includes(needle));
+  }, [profiles, needle]);
 
   const like = async (p: ProfileSummary) => {
     if (!user) {
@@ -60,31 +162,75 @@ export function DiscoverView() {
     }
   };
 
+  /** Export the currently displayed list — search + taste filter included —
+   *  as a CSV file. Only data the page already shows publicly: username,
+   *  tagline, favourite genres, manga count, likes, join date. */
+  const exportCsv = () => {
+    if (!shown?.length) return;
+    downloadCsv(
+      `batoreads-readers${genre ? `-${slug(genre)}` : ""}.csv`,
+      ["Username", "Tagline", "Genres", "Manga", "Likes", "Joined"],
+      shown.map(p => [
+        p.username,
+        p.tagline,
+        (p.genres ?? []).join(" / "),
+        p.itemCount,
+        p.likes,
+        p.joinedAt.slice(0, 10),
+      ]),
+    );
+    toast.success(`Exported ${shown.length} ${shown.length === 1 ? "reader" : "readers"} to CSV`);
+  };
+
   return (
     <div className="space-y-5">
       <SectionHead
         eyebrow="The community"
         title="Discover readers"
-        sub={<>Every reader&apos;s shelf is public — see what they&apos;re reading, borrow ideas for your own, and like the collections you enjoy. Likes decide the rankings.</>}
-      />
+        sub={<>Every reader&apos;s shelf is public — see what they&apos;re reading, borrow ideas for your own, and like the collections you enjoy. Search by name or filter by a favourite genre to find readers who share your taste.</>}
+      >
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!shown || shown.length === 0}
+          onClick={exportCsv}
+          className="border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300"
+        >
+          <Download className="size-4" /> Export CSV
+        </Button>
+      </SectionHead>
 
-      <div className="flex gap-1.5 overflow-x-auto pb-0.5 scroll-thin">
-        {SORTS.map(s => (
-          <button
-            key={s.value}
-            type="button"
-            onClick={() => changeSort(s.value)}
-            className={cn(
-              "shrink-0 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors",
-              sort === s.value
-                ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
-                : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200",
-            )}
-          >
-            {s.label}
-          </button>
-        ))}
+      <StickyControls>
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
+            <Input
+              value={q}
+              onChange={e => setQ(e.target.value)}
+              placeholder="Search readers…"
+              aria-label="Search readers by name"
+              className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
+            />
+          </div>
+          {showGenreSelect && (
+            <GenreSelect value={genre} onValueChange={changeGenre} options={genreOptions} mineCount={mineCount} triggerCls="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex" />
+          )}
+          <SortSelect value={sort} onValueChange={changeSort} triggerCls="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex" />
+        </div>
+      </StickyControls>
+      {/* mobile: the dropdowns live outside the sticky bar so only one row docks */}
+      <div className={cn("grid gap-2 sm:hidden", showGenreSelect ? "grid-cols-2" : "grid-cols-1")}>
+        {showGenreSelect && (
+          <GenreSelect value={genre} onValueChange={changeGenre} options={genreOptions} mineCount={mineCount} triggerCls="w-full border-zinc-800 bg-zinc-900" />
+        )}
+        <SortSelect value={sort} onValueChange={changeSort} triggerCls="w-full border-zinc-800 bg-zinc-900" />
       </div>
+
+      {user && mineCount == null && (
+        <p className="-mt-2 text-xs text-zinc-600">
+          Tip: <button type="button" onClick={() => openProfile(user.username)} className="font-medium text-orange-400/90 hover:underline">pick favourite genres on your profile</button> and “My taste” finds your taste-mates here.
+        </p>
+      )}
 
       {profiles === null && !error && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -93,17 +239,42 @@ export function DiscoverView() {
       )}
       {error && (
         <EmptyState icon={Compass} title="Couldn’t load the community right now." >
-          <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => changeSort(sort)}>Try again</Button>
+          <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={retry}>Try again</Button>
         </EmptyState>
       )}
-      {profiles && profiles.length === 0 && (
+      {profiles && profiles.length === 0 && !genre && (
         <EmptyState icon={Users} title="No readers yet — be the first." sub="Create a free shelf and you’ll appear here for everyone to discover." />
       )}
-      {profiles && profiles.length > 0 && (
+      {profiles && profiles.length === 0 && genre && (
+        <EmptyState
+          icon={genre === "mine" ? Heart : Compass}
+          title={genre === "mine" ? "No taste-mates yet." : `No ${genre} readers yet.`}
+          sub={genre === "mine"
+            ? "Nobody shares your current favourite genres — you’re one of a kind. As other readers pick the same genres, they’ll appear here."
+            : `Be the first to wear this badge — add ${genre} to your favourite genres from your profile and you’ll show up here.`}
+        >
+          <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => changeGenre(null)}>
+            Show all readers
+          </Button>
+        </EmptyState>
+      )}
+      {shown && shown.length === 0 && needle && (
+        <EmptyState
+          icon={Search}
+          title={`No readers match “${q.trim()}”`}
+          sub="The search looks at usernames and taglines. Try a shorter name, or clear it to browse everyone."
+        >
+          <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => setQ("")}>
+            Clear search
+          </Button>
+        </EmptyState>
+      )}
+      {shown && shown.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {profiles.map(p => {
+          {shown.map(p => {
             const isLiked = liked.has(p.username) || p.liked;
             const self = user?.username === p.username;
+            const genres = p.genres ?? [];
             return (
               <div
                 key={p.username}
@@ -120,6 +291,21 @@ export function DiscoverView() {
                     <span className="line-clamp-1 block text-xs text-zinc-500">{p.tagline || `${p.itemCount} manga on the shelf`}</span>
                   </span>
                 </button>
+
+                {genres.length > 0 && (
+                  <div className="flex min-h-0 flex-wrap gap-1">
+                    {genres.slice(0, 3).map(g => (
+                      <span key={g} className="rounded-full border border-zinc-700/70 bg-zinc-900/70 px-2 py-px text-[10px] font-medium text-zinc-400">
+                        {g}
+                      </span>
+                    ))}
+                    {genres.length > 3 && (
+                      <span className="rounded-full border border-zinc-700/70 bg-zinc-900/70 px-2 py-px text-[10px] font-medium text-zinc-500">
+                        +{genres.length - 3}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <button
                   type="button"

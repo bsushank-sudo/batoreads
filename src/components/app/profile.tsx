@@ -18,6 +18,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
+import { GENRES, MAX_GENRES } from "@/lib/genres";
 import { api, HIDE_MINE_KEY, mineKeys, norm } from "./api";
 import { useApp } from "./ctx";
 import { Avatar, EmptyState, MangaCard } from "./bits";
@@ -31,12 +32,27 @@ type Full = { profile: ProfileSummary; items: LibItem[] };
 function EditProfileDialog({ open, onOpenChange, profile, onSaved }: { open: boolean; onOpenChange: (o: boolean) => void; profile: ProfileSummary; onSaved: () => void }) {
   const [tagline, setTagline] = useState(profile.tagline);
   const [accent, setAccent] = useState(profile.accent);
+  const [genres, setGenres] = useState<string[]>(profile.genres ?? []);
   const [busy, setBusy] = useState(false);
+
+  // toggle a favourite genre: unselect always works, adding stops at 5 —
+  // the server re-validates against the same vocabulary anyway
+  const toggleGenre = (g: string) => {
+    setGenres(prev => {
+      if (prev.includes(g)) return prev.filter(x => x !== g);
+      if (prev.length >= MAX_GENRES) {
+        toast(`Up to ${MAX_GENRES} favourite genres — drop one first`);
+        return prev;
+      }
+      return [...prev, g];
+    });
+  };
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    const r = await api("/api/me", { method: "PATCH", body: JSON.stringify({ tagline, accent }) });
+    // genres always sends the FULL array — the server cleans + caps it again
+    const r = await api("/api/me", { method: "PATCH", body: JSON.stringify({ tagline, accent, genres }) });
     setBusy(false);
     if (r.ok) {
       toast.success("Profile updated");
@@ -50,7 +66,7 @@ function EditProfileDialog({ open, onOpenChange, profile, onSaved }: { open: boo
       <DialogContent className="border-zinc-800 bg-zinc-950 sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>Edit profile</DialogTitle>
-          <DialogDescription className="text-zinc-500">A tagline and a colour — that&apos;s the whole profile. No personal info here, ever.</DialogDescription>
+          <DialogDescription className="text-zinc-500">A tagline, a colour and up to five favourite genres — that&apos;s the whole profile. No personal info here, ever.</DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="space-y-4">
           <div className="space-y-1.5">
@@ -78,6 +94,38 @@ function EditProfileDialog({ open, onOpenChange, profile, onSaved }: { open: boo
                 />
               ))}
             </div>
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label>Favourite genres</Label>
+              <span className={cn("text-[11px] tabular-nums", genres.length === MAX_GENRES ? "text-orange-400" : "text-zinc-600")}>
+                {genres.length}/{MAX_GENRES}
+              </span>
+            </div>
+            <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto scroll-thin pr-1">
+              {GENRES.map(g => {
+                const on = genres.includes(g);
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggleGenre(g)}
+                    className={cn(
+                      "rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                      on
+                        ? "border-orange-500/60 bg-orange-500/15 text-orange-300"
+                        : "border-zinc-800 bg-zinc-900/60 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200",
+                    )}
+                  >
+                    {g}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] leading-relaxed text-zinc-600">
+              Shown on your card in Discover — pick a genre there to find readers with similar taste.
+            </p>
           </div>
           <Button type="submit" disabled={busy} className="w-full bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400">
             {busy && <Loader2 className="size-4 animate-spin" />} Save
@@ -252,6 +300,15 @@ export function ProfileView({ username, from }: { username: string; from: "home"
               <p className="mt-1 text-xs text-zinc-600">
                 Joined {monthYear(data.profile.joinedAt)} · {items.length} manga · {completed} completed{avg != null ? ` · ★ ${avg}/10 avg` : ""}
               </p>
+              {(data.profile.genres ?? []).length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {(data.profile.genres ?? []).map(g => (
+                    <span key={g} className="rounded-full border border-zinc-700/70 bg-zinc-900/70 px-2 py-px text-[10px] font-medium text-zinc-400">
+                      {g}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               {self ? (
@@ -461,7 +518,7 @@ export function ProfileView({ username, from }: { username: string; from: "home"
             <EmptyState icon={X} title="Nothing here matches that filter" sub={q.trim() ? `Nothing on this shelf matches “${q.trim()}”.` : "Try a different status tab or sort."} />
           )}
 
-          <EditProfileDialog key={`${data.profile.username}-${data.profile.tagline}-${data.profile.accent}`} open={editOpen} onOpenChange={setEditOpen} profile={data.profile} onSaved={load} />
+          <EditProfileDialog key={`${data.profile.username}-${data.profile.tagline}-${data.profile.accent}-${(data.profile.genres ?? []).join(",")}`} open={editOpen} onOpenChange={setEditOpen} profile={data.profile} onSaved={load} />
 
           {/* moderator flag dialog (moderators only, never on owner/mod/self) */}
           <FlagProfileDialog open={flagOpen} onOpenChange={setFlagOpen} username={username} />

@@ -557,6 +557,54 @@ export default function Home() {
     return { added, updated };
   }, [commit]);
 
+  // ------------------------------------------------------ genre backfill
+  /** Attach resolved genre lists to shelf items (exact-id match; items that
+   *  already carry a resolved list are never touched) and commit — device
+   *  copy + server mirror in one go. Empty arrays are stored too: they mean
+   *  "looked up, no vocabulary genres" and must not be re-asked forever. */
+  const tagItems = useCallback((genres: Record<string, string[]>) => {
+    const prev = myRef.current;
+    let changed = false;
+    const next = prev.map(i => {
+      if (Array.isArray(i.genres)) return i;
+      const g = genres[i.id];
+      if (!Array.isArray(g)) return i;
+      changed = true;
+      return { ...i, genres: g };
+    });
+    if (changed) commit(next);
+  }, [commit]);
+
+  const genreRunRef = useRef(false);
+  /** Quiet backfill powering the My-shelf genre filter: resolve genres for
+   *  shelf items that don't have them yet, in 40-id batches (≤5 rounds per
+   *  visit — one upstream request per source per batch, see /api/genres).
+   *  Already-resolved items are skipped, failed rounds simply stop and the
+   *  next visit retries. Idempotent; safe to call on every shelf visit. */
+  const ensureGenres = useCallback(async () => {
+    if (genreRunRef.current) return;
+    genreRunRef.current = true;
+    try {
+      let tagged = 0;
+      for (let round = 0; round < 5; round++) {
+        const pending = myRef.current.filter(i => !Array.isArray(i.genres));
+        if (!pending.length) break;
+        try {
+          const r = await api("/api/genres", { method: "POST", body: JSON.stringify({ ids: pending.slice(0, 40).map(i => i.id) }) });
+          if (!r.ok) break; // server hiccup — keep undefined, retry next visit
+          const d: { genres?: Record<string, string[]> } = await r.json();
+          const hits = Object.entries(d.genres ?? {}).filter(([, g]) => Array.isArray(g));
+          if (!hits.length) break; // sources couldn't answer — don't hammer
+          tagItems(Object.fromEntries(hits));
+          tagged += hits.filter(([, g]) => g.length).length;
+        } catch { break; }
+      }
+      if (tagged > 0) toast(`Genre filter ready — resolved ${tagged} ${tagged === 1 ? "title" : "titles"}`);
+    } finally {
+      genreRunRef.current = false;
+    }
+  }, [tagItems]);
+
   // ------------------------------------------------------- login restore
   const initLibrary = useCallback(async (u: NonNullable<User>) => {
     // server mirror (also confirms the session is still alive)
@@ -766,7 +814,7 @@ export default function Home() {
   const ctxValue: AppState = useMemo(() => ({
     user, setUser: setUserSync, booted, authOpen, setAuthOpen, initLibrary, logout, afterAccountDeleted,
     shelf, shelfOwner, shelfStats, shelfLoading, shelfError, loadShelf,
-    my, syncState, addToMy, setStatus, setRating, removeFromMy, importMerge,
+    my, syncState, addToMy, setStatus, setRating, removeFromMy, importMerge, tagItems, ensureGenres,
     liked, likeToggle,
     view, setView, openProfile, goBackOr,
     addOpen, setAddOpen: setAddOpenNav, openAdd, addPrefill, setAddPrefill,
@@ -776,7 +824,7 @@ export default function Home() {
   }), [
     user, setUserSync, booted, authOpen, initLibrary, logout, afterAccountDeleted,
     shelf, shelfOwner, shelfStats, shelfLoading, shelfError, loadShelf,
-    my, syncState, addToMy, setStatus, setRating, removeFromMy, importMerge,
+    my, syncState, addToMy, setStatus, setRating, removeFromMy, importMerge, tagItems, ensureGenres,
     liked, likeToggle,
     view, setView, openProfile, goBackOr,
     addOpen, setAddOpenNav, openAdd, addPrefill,

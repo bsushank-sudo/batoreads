@@ -15,6 +15,11 @@ datasource db {
 // role: "user" (default, existing accounts unchanged) | "moderator".
 // isAdmin remains the single-owner marker; role="moderator" grants only the
 // light moderation abilities (flagging profiles) — never owner powers.
+//
+// genres: JSON-encoded string array of the reader's self-declared favourite
+// genres (max 5, fixed vocabulary — see src/lib/genres.ts). Additive column:
+// existing accounts default to "[]" (no favourites picked yet). SQLite has no
+// list scalars, hence the JSON string.
 model User {
   id        Int      @id @default(autoincrement())
   username  String   @unique
@@ -23,6 +28,7 @@ model User {
   role      String   @default("user")
   tagline   String   @default("")
   accent    String   @default("orange")
+  genres    String   @default("[]")
   likes     Int      @default(0)
   createdAt DateTime @default(now())
   items     Item[]
@@ -48,6 +54,12 @@ model Item {
   mstatus String?
   status  String // reading | planned | completed
   rating  Int? // 0-10, null = unrated
+  // tags: JSON-encoded string array of this title's genres, mapped onto the
+  // shared community vocabulary (src/lib/genres.ts). Powers the My-shelf
+  // genre filter. Additive column: existing rows keep "[]" until the client
+  // backfills them in small batches via POST /api/genres — a mirror of the
+  // device copy, never the source of truth.
+  tags    String   @default("[]")
   addedAt DateTime @default(now())
   user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 

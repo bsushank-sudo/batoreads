@@ -96,13 +96,20 @@ if (pool.length < 20) {
 }
 
 // ------------------------------------------------------- 4. demo readers
+// genres: self-declared favourites from the shared vocabulary (src/lib/genres.ts)
 const DEMOS = [
-  { username: "yumi", tagline: "slice-of-life enjoyer, coffee in hand", accent: "rose", n: 16 },
-  { username: "tankobon_tom", tagline: "Seinen over everything. Fight me.", accent: "amber", n: 14 },
-  { username: "mochi", tagline: "Shojo connoisseur, soft spot for villains", accent: "fuchsia", n: 12 },
-  { username: "kenji", tagline: "just here for the good art", accent: "emerald", n: 10 },
-  { username: "noirpages", tagline: "Psychological thrillers only", accent: "red", n: 13 },
-  { username: "hana", tagline: "Weekend binge reader", accent: "lime", n: 11 },
+  { username: "yumi", tagline: "slice-of-life enjoyer, coffee in hand", accent: "rose", n: 16,
+    genres: ["Slice of Life", "Romance", "Comedy", "Shojo"] },
+  { username: "tankobon_tom", tagline: "Seinen over everything. Fight me.", accent: "amber", n: 14,
+    genres: ["Seinen", "Action", "Thriller", "Mystery"] },
+  { username: "mochi", tagline: "Shojo connoisseur, soft spot for villains", accent: "fuchsia", n: 12,
+    genres: ["Shojo", "Romance", "Drama", "Fantasy"] },
+  { username: "kenji", tagline: "just here for the good art", accent: "emerald", n: 10,
+    genres: ["Action", "Fantasy", "Adventure", "Shounen"] },
+  { username: "noirpages", tagline: "Psychological thrillers only", accent: "red", n: 13,
+    genres: ["Psychological", "Thriller", "Mystery", "Horror"] },
+  { username: "hana", tagline: "Weekend binge reader", accent: "lime", n: 11,
+    genres: ["Comedy", "Fantasy", "School Life", "Slice of Life"] },
 ];
 const STATUSES = ["reading", "planned", "completed"];
 const DAYS = [64, 51, 44, 33, 26, 14, 9, 3];
@@ -116,6 +123,7 @@ for (let i = 0; i < DEMOS.length; i++) {
       password: "demo-account-no-login",
       tagline: d.tagline,
       accent: d.accent,
+      genres: JSON.stringify(d.genres ?? []),
       createdAt: new Date(Date.now() - DAYS[i] * 86400000),
     },
   });
@@ -136,6 +144,19 @@ for (let i = 0; i < DEMOS.length; i++) {
     });
   }
 }
+
+// Demo favourites backfill (idempotent): fills only demo accounts whose
+// genres column is still the untouched default "[]" — it never overwrites a
+// set someone edited later, and the owner account is never touched here.
+let genreBackfill = 0;
+for (const d of DEMOS) {
+  const u = await db.user.findUnique({ where: { username: d.username } });
+  if (u && (u.genres ?? "[]") === "[]" && (d.genres?.length ?? 0) > 0) {
+    await db.user.update({ where: { id: u.id }, data: { genres: JSON.stringify(d.genres) } });
+    genreBackfill++;
+  }
+}
+if (genreBackfill) console.log(`genres: backfilled ${genreBackfill} demo reader${genreBackfill === 1 ? "" : "s"}`);
 
 // ------------------------------------------------------------- 5. likes
 // (giver -> receiver) — the owner's shelf naturally sits on top.

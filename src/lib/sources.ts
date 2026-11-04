@@ -2,6 +2,8 @@
 // title/cover snapshot; everything else streams live — memory-cached — from
 // MangaDex, AniList and Kitsu. If one source goes down, the others answer.
 
+import { toVocab } from "@/lib/genres";
+
 export type Source = "MangaDex" | "AniList" | "Kitsu";
 
 export type Card = {
@@ -325,4 +327,52 @@ export async function getDetail(id: string): Promise<Detail> {
     if (prefix === "kitsu") return ktDetail(srcId);
   }
   throw new Error("bad id");
+}
+
+// ---------------------------------------------------------------- genres
+
+// Batched genre lookup for the My-shelf filter: given a list of shelf ids,
+// resolve each title's genres onto the community vocabulary (src/lib/genres)
+// with ONE upstream request per source per batch — MangaDex's /manga?ids[]
+// takes up to 100 uuids in a single call, AniList's Page.media(id_in:) takes
+// 25–50 per query (chunked here at 50). This follows the import fast-path
+// lesson: bulk features must batch, or the public APIs' burst limits throttle
+// them silent (see AI-UPDATE-GUIDE §7). Kitsu carries no genre data in this
+// app's mapping, so its ids resolve to [] locally — no request at all.
+//
+// Returns only the ids it could resolve (an id missing from upstream is
+// resolved-empty []; a whole failed source leaves its ids OUT so the client
+// retries on a later visit). Mapped through toVocab: anything outside the
+// shared vocabulary (format tags, content warnings, demographics we don't
+// list) is dropped.
+export async function batchGenres(ids: readonly string[]): Promise<Record<string, string[]>> {
+  const mdIds: string[] = [];
+  const alIds: number[] = [];
+  const out: Record<string, string[]> = {};
+  for (const id of ids) {
+    if (UUID_RE.test(id)) mdIds.push(id);
+    else if (/^anilist:\d+$/.test(id)) alIds.push(+id.slice(8));
+    else if (/^kitsu:\d+$/.test(id)) out[id] = []; // no Kitsu genre data — resolved, none
+  }
+  const mdBatch = mdIds.length
+    ? getJson<{ data: MdEntry[] }>(
+        `${MD}/manga?limit=${Math.min(mdIds.length, 100)}&${mdIds.slice(0, 100).map(i => `ids[]=${i}`).join("&")}`,
+        3600,
+      ).then(res => {
+        for (const m of res.data) out[m.id] = toVocab(m.attributes.tags.map(t => pick(t.attributes.name)));
+      })
+    : Promise.resolve();
+  const alBatch = (async () => {
+    for (let i = 0; i < alIds.length; i += 50) {
+      const chunk = alIds.slice(i, i + 50);
+      const data = await alGql<{ Page: { media: { id: number; genres: string[] }[] } }>(
+        `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: MANGA) { id genres } } }`,
+        { ids: chunk },
+        3600,
+      );
+      for (const m of data.Page.media) out[`anilist:${m.id}`] = toVocab(m.genres);
+    }
+  })();
+  await Promise.allSettled([mdBatch, alBatch]);
+  return out;
 }

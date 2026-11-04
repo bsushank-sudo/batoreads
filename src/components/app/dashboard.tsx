@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import {
-  Check, ChevronRight, Crown, Flag, Loader2, Megaphone, Search, ShieldCheck,
+  Check, ChevronRight, Crown, Download, Flag, Loader2, Megaphone, Search, ShieldCheck,
   Trash2, UserRound, X,
 } from "lucide-react";
 import {
@@ -24,6 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
+import { downloadCsv } from "./csv";
 import { useApp } from "./ctx";
 import { Avatar, EmptyState, SectionHead } from "./bits";
 import { monthYear, type Role } from "./types";
@@ -201,7 +202,7 @@ function DeleteAccountDialog({ username, onDone }: { username: string; onDone: (
 }
 
 // ---------------------------------------------------------------- users list
-type AdminUser = { username: string; role: Role; isAdmin: boolean; likes: number; itemCount: number; joinedAt: string };
+type AdminUser = { username: string; role: Role; isAdmin: boolean; likes: number; itemCount: number; joinedAt: string; genres?: string[] };
 
 function UsersList() {
   const { user, openProfile } = useApp();
@@ -223,6 +224,18 @@ function UsersList() {
     return () => { if (qTimer.current) clearTimeout(qTimer.current); };
   }, [q, load]);
 
+  /** Owner roster export — exactly what the list shows (search included):
+   *  username, role, favourite genres, manga count, likes, join date. */
+  const exportCsv = () => {
+    if (!users?.length) return;
+    downloadCsv(
+      "batoreads-users.csv",
+      ["Username", "Role", "Genres", "Manga", "Likes", "Joined"],
+      users.map(u => [u.username, u.role, (u.genres ?? []).join(" / "), u.itemCount, u.likes, u.joinedAt.slice(0, 10)]),
+    );
+    toast.success(`Exported ${users.length} ${users.length === 1 ? "account" : "accounts"} to CSV`);
+  };
+
   const setRole = async (username: string, role: "user" | "moderator") => {
     setBusy(username);
     const r = await api("/api/admin/users", { method: "PATCH", body: JSON.stringify({ username, role }) });
@@ -238,15 +251,26 @@ function UsersList() {
 
   return (
     <div className="space-y-4">
-      <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
-        <Input
-          value={q}
-          onChange={e => setQ(e.target.value)}
-          placeholder="Search usernames…"
-          aria-label="Search usernames"
-          className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
-        />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1 sm:max-w-sm">
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-500" />
+          <Input
+            value={q}
+            onChange={e => setQ(e.target.value)}
+            placeholder="Search usernames…"
+            aria-label="Search usernames"
+            className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
+          />
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!users || users.length === 0}
+          onClick={exportCsv}
+          className="h-9 border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300"
+        >
+          <Download className="size-4" /> Export CSV
+        </Button>
       </div>
 
       {users === null && (
@@ -274,6 +298,20 @@ function UsersList() {
                 <p className="mt-0.5 text-[11px] text-zinc-600">
                   {u.itemCount} manga · {u.likes} likes · joined {monthYear(u.joinedAt)}
                 </p>
+                {(u.genres ?? []).length > 0 && (
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {(u.genres ?? []).slice(0, 4).map(g => (
+                      <span key={g} className="rounded-full border border-zinc-700/70 bg-zinc-900/70 px-2 py-px text-[10px] font-medium text-zinc-400">
+                        {g}
+                      </span>
+                    ))}
+                    {(u.genres ?? []).length > 4 && (
+                      <span className="rounded-full border border-zinc-700/70 bg-zinc-900/70 px-2 py-px text-[10px] font-medium text-zinc-500">
+                        +{(u.genres ?? []).length - 4}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 {u.role !== "owner" && u.username !== user?.username && (

@@ -1,8 +1,9 @@
 // My shelf: the signed-in reader's own library — statuses, ratings, search,
-// sort, MAL import and the sync indicator. Guests get the signup pitch.
+// sort, the genre dropdown filter, MAL import and the sync indicator. Guests
+// get the signup pitch.
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BookOpen, CloudOff, Cloud, CheckCircle2, Loader2, Plus, Search, ShieldCheck, Upload, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,21 +25,88 @@ function SyncChip() {
   return <span className="flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/60 px-2.5 py-1 text-[11px] text-zinc-400"><Cloud className="size-3" /> Saved on this device</span>;
 }
 
+/** The genre dropdown: "All genres" + every genre on the shelf (most common
+ *  first, with counts). Rendered once for the desktop sticky bar, once for
+ *  the mobile filter row. */
+function GenreSelect({ value, onChange, counts, triggerCls }: {
+  value: string;
+  onChange: (v: string) => void;
+  counts: [string, number][];
+  triggerCls: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger aria-label="Filter by genre" className={triggerCls}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className="max-h-72 border-zinc-800 bg-zinc-900">
+        <SelectItem value="all">All genres</SelectItem>
+        {counts.map(([g, n]) => (
+          <SelectItem key={g} value={g}>
+            {g} <span className="text-zinc-500">· {n}</span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** The sort dropdown (same shape as the genre one so they read as a pair). */
+function SortSelect({ value, onChange, triggerCls }: {
+  value: "new" | "rating" | "az";
+  onChange: (v: "new" | "rating" | "az") => void;
+  triggerCls: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger aria-label="Sort your shelf" className={triggerCls}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className="border-zinc-800 bg-zinc-900">
+        <SelectItem value="new">Recently added</SelectItem>
+        <SelectItem value="rating">Best rated</SelectItem>
+        <SelectItem value="az">A – Z</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
+
 export function MyLibraryView() {
-  const { user, booted, setAuthOpen, my, openDetail, openAdd, setImportOpen, openProfile } = useApp();
+  const { user, booted, setAuthOpen, my, openDetail, openAdd, setImportOpen, openProfile, ensureGenres } = useApp();
   const [tab, setTab] = useState<"all" | ListKey>("all");
   const [sort, setSort] = useState<"new" | "rating" | "az">("new");
+  const [genre, setGenre] = useState<string>("all"); // "all" | a vocabulary genre
   const [q, setQ] = useState("");
+
+  // quiet genre backfill for the filter — resolves what it can this visit,
+  // skips the rest, retries on the next visit (never blocks the UI)
+  useEffect(() => {
+    if (user && booted) void ensureGenres();
+  }, [user, booted, my.length, ensureGenres]);
+
+  // genres that exist on the shelf, most common first — powers the dropdown.
+  // Items still awaiting genres (or with none in the vocabulary) only ever
+  // show under "All genres".
+  const genreCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of my) for (const g of i.genres ?? []) m.set(g, (m.get(g) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [my]);
+  // a stale pick (e.g. the last {genre} title was removed) must never wedge
+  // the shelf into an unexplained empty list
+  const effGenre = genre !== "all" && !genreCounts.some(([g]) => g === genre) ? "all" : genre;
 
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const filtered = my.filter(i =>
-      (tab === "all" || i.status === tab) && (!needle || i.title.toLowerCase().includes(needle))
+      (tab === "all" || i.status === tab)
+      && (effGenre === "all" || (i.genres ?? []).includes(effGenre))
+      && (!needle || i.title.toLowerCase().includes(needle))
     );
     if (sort === "rating") return [...filtered].sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
     if (sort === "az") return [...filtered].sort((a, b) => a.title.localeCompare(b.title));
     return [...filtered].sort((a, b) => b.addedAt - a.addedAt);
-  }, [my, tab, q, sort]);
+  }, [my, tab, q, sort, effGenre]);
 
   if (!booted) {
     return <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
@@ -117,29 +185,19 @@ export function MyLibraryView() {
               className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
             />
           </div>
-          <Select value={sort} onValueChange={v => setSort(v as "new" | "rating" | "az")}>
-            <SelectTrigger aria-label="Sort your shelf" className="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent className="border-zinc-800 bg-zinc-900">
-              <SelectItem value="new">Recently added</SelectItem>
-              <SelectItem value="rating">Best rated</SelectItem>
-              <SelectItem value="az">A – Z</SelectItem>
-            </SelectContent>
-          </Select>
+          {genreCounts.length > 0 && (
+            <GenreSelect value={effGenre} onChange={setGenre} counts={genreCounts} triggerCls="hidden w-40 border-zinc-800 bg-zinc-900 sm:flex" />
+          )}
+          <SortSelect value={sort} onChange={setSort} triggerCls="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex" />
         </div>
       </StickyControls>
-      {/* mobile sort lives outside the sticky bar so only one row docks */}
-      <Select value={sort} onValueChange={v => setSort(v as "new" | "rating" | "az")}>
-        <SelectTrigger aria-label="Sort your shelf" className="w-full border-zinc-800 bg-zinc-900 sm:hidden">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent className="border-zinc-800 bg-zinc-900">
-          <SelectItem value="new">Recently added</SelectItem>
-          <SelectItem value="rating">Best rated</SelectItem>
-          <SelectItem value="az">A – Z</SelectItem>
-        </SelectContent>
-      </Select>
+      {/* mobile: the filters live outside the sticky bar so only one row docks */}
+      <div className={cn("grid gap-2 sm:hidden", genreCounts.length ? "grid-cols-2" : "grid-cols-1")}>
+        {genreCounts.length > 0 && (
+          <GenreSelect value={effGenre} onChange={setGenre} counts={genreCounts} triggerCls="w-full border-zinc-800 bg-zinc-900" />
+        )}
+        <SortSelect value={sort} onChange={setSort} triggerCls="w-full border-zinc-800 bg-zinc-900" />
+      </div>
 
       <Tabs value={tab} onValueChange={v => setTab(v as "all" | ListKey)}>
         <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-zinc-800/70 bg-zinc-900/60 p-1 sm:w-auto">
@@ -181,6 +239,16 @@ export function MyLibraryView() {
         >
           <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => openAdd(q.trim())}>
             <Search className="size-4" /> Not on your shelf? Search all manga
+          </Button>
+        </EmptyState>
+      ) : effGenre !== "all" ? (
+        <EmptyState
+          icon={BookOpen}
+          title={`No ${effGenre} titles with these filters`}
+          sub="Try another genre, or clear the ones you set — titles still waiting for genre data only show under “All genres”."
+        >
+          <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => setGenre("all")}>
+            Show all genres
           </Button>
         </EmptyState>
       ) : (

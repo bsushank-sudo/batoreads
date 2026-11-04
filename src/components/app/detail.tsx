@@ -11,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { api, copyText } from "./api";
 import { useApp } from "./ctx";
+import { toVocab } from "@/lib/genres";
 import { Cover, RatingPicker } from "./bits";
 import { fmtCount, LISTS, STATUS_LABEL, STATUS_STYLE, type Detail, type ListKey } from "./types";
 
@@ -55,7 +56,7 @@ function ListButtons({ id, snap, active }: { id: string; snap: Snap; active: Lis
 }
 
 export function DetailDialog() {
-  const { user, my, detail: sel, openDetail, setRating, removeFromMy } = useApp();
+  const { user, my, detail: sel, openDetail, setRating, removeFromMy, tagItems } = useApp();
   const [d, setD] = useState<Detail | null>(null);
   const [failed, setFailed] = useState(false);
   const [reload, setReload] = useState(0);
@@ -75,6 +76,18 @@ export function DetailDialog() {
   }, [sel, reload]);
 
   const mine = sel ? my.find(i => i.id === sel.id) ?? null : null;
+
+  // Tag the shelf copy with the live detail's genres as soon as both exist:
+  // the fetch is already paid for, so titles added or viewed through this
+  // dialog join the My-shelf genre filter immediately instead of waiting
+  // for the quiet backfill. Already-resolved items are never touched.
+  useEffect(() => {
+    if (!d || !d.tags.length) return;
+    const item = my.find(i => i.id === d.id);
+    if (!item || Array.isArray(item.genres)) return;
+    tagItems({ [d.id]: toVocab(d.tags) });
+  }, [d, my, tagItems]);
+
   const snap: Snap | null = d
     ? { id: d.id, title: d.title, cover: d.cover, year: d.year, status: d.status }
     : sel?.snap

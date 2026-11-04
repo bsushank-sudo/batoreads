@@ -39,6 +39,14 @@ export type AppState = {
    *  status/rating for titles already on the shelf, appends the rest — one
    *  commit, no per-item toasts. Returns what actually happened. */
   importMerge: (entries: ImportEntry[]) => { added: number; updated: number };
+  /** Attach resolved genre lists to shelf items (exact-id match; items that
+   *  already have a resolved list are left alone) and commit — device copy
+   *  + server mirror in one go. */
+  tagItems: (genres: Record<string, string[]>) => void;
+  /** Quiet backfill: resolve genres for shelf items that don't have them yet,
+   *  in small batched requests (≤40 ids per call, a few rounds per visit —
+   *  see POST /api/genres). Idempotent; safe to call on every My-shelf visit. */
+  ensureGenres: () => Promise<void>;
   // shelf likes
   liked: Set<string>;
   likeToggle: (username: string) => Promise<{ liked: boolean; likes: number } | null>;

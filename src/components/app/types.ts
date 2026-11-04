@@ -23,6 +23,10 @@ export type LibItem = {
   mstatus: string | null; // publish status snapshot
   status: ListKey;
   rating: number | null; // 0-10
+  // The title's genres on the shared community vocabulary (src/lib/genres).
+  // undefined = genres not resolved yet (the shelf backfill will get them);
+  // [] = resolved, but the title has no vocabulary genres (unfilterable).
+  genres?: string[];
   addedAt: number; // epoch ms
 };
 
@@ -41,6 +45,7 @@ export type Detail = {
 export type ProfileSummary = {
   username: string; tagline: string; accent: string; isAdmin: boolean; role: Role; likes: number;
   itemCount: number; joinedAt: string;
+  genres?: string[]; // self-declared favourites — optional so a not-yet-redeployed server can't break the UI
   top: { id: string; title: string; cover: string | null; rating: number | null }[];
   liked: boolean;
 };

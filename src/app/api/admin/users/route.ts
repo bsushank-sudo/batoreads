@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
 import { getRole } from "@/lib/roles";
+import { parseGenres } from "@/lib/genres";
 import { handle } from "@/lib/api";
 
 // /api/admin/users — owner-only user management: search, role changes,
@@ -32,6 +33,7 @@ export async function GET(req: Request) {
         likes: u.likes,
         itemCount: u._count.items,
         joinedAt: u.createdAt.toISOString(),
+        genres: parseGenres(u.genres),
       })),
     });
   }, "admin-users");
