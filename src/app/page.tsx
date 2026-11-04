@@ -36,6 +36,7 @@ import { ProfileView } from "@/components/app/profile";
 import { MyLibraryView } from "@/components/app/mylib";
 import { DownloadsBar } from "@/components/app/downloads";
 import { BackToTop } from "@/components/app/bits";
+import { APP_VERSION } from "@/lib/version";
 import { listMeta, isMod, type Announcement, type LibItem, type ListKey, type SearchCard, type ShelfOwner, type User, type View } from "@/components/app/types";
 
 type CardSnap = Pick<SearchCard, "id" | "title" | "cover" | "year" | "status">;
@@ -912,10 +913,16 @@ export default function Home() {
             </div>
             <div className="mt-7 flex flex-col items-center justify-between gap-1.5 border-t border-zinc-800/60 pt-4 text-center text-[11px] text-zinc-600 sm:flex-row sm:text-left">
               <p>BatoReads · curated by Oscar</p>
-              <p className="flex items-center gap-1.5">
-                <span aria-hidden className="inline-block size-1 rounded-full bg-emerald-500/70" />
-                No email · no trackers · your data stays yours
-              </p>
+              <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:gap-3">
+                <p className="flex items-center gap-1.5">
+                  <span aria-hidden className="inline-block size-1 rounded-full bg-emerald-500/70" />
+                  No email · no trackers · your data stays yours
+                </p>
+                {/* Build fingerprint: compare with the footer on your live site
+                    (or /api/health → version) to confirm which release is
+                    running after a deploy. See DEPLOY-UPDATES.md Step 6. */}
+                <p title="Build fingerprint — see DEPLOY-UPDATES.md Step 6">build {APP_VERSION}</p>
+              </div>
             </div>
           </div>
         </footer>

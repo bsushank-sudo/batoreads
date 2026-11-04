@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { infraProblem } from "@/lib/api";
+import { APP_VERSION } from "@/lib/version";
 
 // /api/health — deployment self-diagnosis.
 //
@@ -71,7 +72,20 @@ export async function GET() {
   // so it stays in `advice` instead of failing the status.
   const ok = dbOk && !!dbUrl;
   return NextResponse.json(
-    { ok, advice, checks, time: new Date().toISOString() },
+    {
+      ok,
+      advice,
+      checks,
+      // Build fingerprint: compare `app` against the footer label of the
+      // release you meant to deploy — if they differ, the new build never
+      // went live (see DEPLOY-UPDATES.md). `commit` is the exact git sha
+      // Vercel built from, when available.
+      version: {
+        app: APP_VERSION,
+        commit: process.env.VERCEL_GIT_COMMIT_SHA ?? null,
+      },
+      time: new Date().toISOString(),
+    },
     { status: ok ? 200 : 503 },
   );
 }

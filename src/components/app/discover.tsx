@@ -90,6 +90,10 @@ export function DiscoverView() {
   const [genreCounts, setGenreCounts] = useState<Record<string, number> | null>(null);
   const [mineCount, setMineCount] = useState<number | null>(null);
   const [error, setError] = useState(false);
+  // What actually went wrong: HTTP status (0 = network-level failure) + the
+  // server's own error message when it sent one. Every failure mode used to
+  // look identical here — now the card says exactly what to check.
+  const [fail, setFail] = useState<{ status: number; msg: string | null } | null>(null);
   const [req, setReq] = useState(0);
 
   // resets live in handlers; the effect only fetches (async setState only)
@@ -97,6 +101,7 @@ export function DiscoverView() {
     setSort(s);
     setProfiles(null);
     setError(false);
+    setFail(null);
     setReq(n => n + 1);
   };
 
@@ -106,28 +111,35 @@ export function DiscoverView() {
     setGenre(g);
     setProfiles(null);
     setError(false);
+    setFail(null);
     setReq(n => n + 1);
   };
 
   const retry = () => {
     setProfiles(null);
     setError(false);
+    setFail(null);
     setReq(n => n + 1);
   };
 
   useEffect(() => {
     let alive = true;
     api(`/api/profiles?sort=${sort}${genre ? `&genre=${encodeURIComponent(genre)}` : ""}`)
-      .then(r => r.json())
-      .then((d: ProfilesRes) => {
+      .then(async r => {
+        // Unparseable body (e.g. an HTML error page) must degrade to the
+        // generic failure, never throw past the catch below.
+        const d: ProfilesRes | null = await r.json().catch(() => null);
         if (!alive) return;
-        if (Array.isArray(d.profiles)) {
-          setProfiles(d.profiles);
-          setGenreCounts(d.genreCounts ?? {});
-          setMineCount(d.mineCount ?? null);
-        } else setError(true);
+        if (r.ok && Array.isArray(d?.profiles)) {
+          setProfiles(d!.profiles);
+          setGenreCounts(d!.genreCounts ?? {});
+          setMineCount(d!.mineCount ?? null);
+        } else {
+          setError(true);
+          setFail({ status: r.status, msg: (d && "error" in d) ? String(d.error) : null });
+        }
       })
-      .catch(() => { if (alive) setError(true); });
+      .catch(() => { if (alive) { setError(true); setFail({ status: 0, msg: null }); } });
     return () => { alive = false; };
   }, [sort, genre, req]);
 
@@ -238,7 +250,18 @@ export function DiscoverView() {
         </div>
       )}
       {error && (
-        <EmptyState icon={Compass} title="Couldn’t load the community right now." >
+        <EmptyState
+          icon={Compass}
+          title="Couldn’t load the community right now."
+          sub={
+            <>
+              The directory API didn’t answer properly
+              {fail ? <> — <span className="font-semibold text-zinc-300">{fail.status === 0 ? "network error" : `HTTP ${fail.status}`}</span></> : null}
+              {fail?.msg ? <> · {fail.msg}</> : null}.
+              Open <a href="/api/health" target="_blank" rel="noreferrer" className="font-medium text-orange-400 hover:underline">/api/health</a> in a new tab — if it reports a problem, its advice is the fix list; if it’s fine, the Try again button usually resolves a hiccup.
+            </>
+          }
+        >
           <Button variant="outline" size="sm" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={retry}>Try again</Button>
         </EmptyState>
       )}

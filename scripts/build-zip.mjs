@@ -45,6 +45,24 @@ pkg.dependencies = Object.fromEntries(Object.entries(pkg.dependencies).sort(([a]
 writeFileSync(join(STAGE, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
 console.log("✓ package.json: node runtime, no sandbox SDK");
 
+// ------------------------------------------- 2b. stamped build fingerprint
+// Rewrite src/lib/version.ts in the staged tree so every zip carries a
+// unique, comparable marker (date + commit sha). After deploying, compare
+// the live site's footer (or /api/health → version) with this: if they
+// differ, the deployment never went live — see DEPLOY-UPDATES.md Step 6.
+// This is the answer to "same error as before": know WHICH build is up.
+const SHA = execSync("git rev-parse --short=7 HEAD", { cwd: ROOT, encoding: "utf8" }).trim();
+const STAMP = `${new Date().toISOString().slice(0, 10)}+${SHA}`;
+writeFileSync(
+  join(STAGE, "src/lib/version.ts"),
+  `// App build marker — STAMPED by scripts/build-zip.mjs at packaging time.
+// This zip: ${STAMP}. Compare with the footer of your live site (or
+// /api/health → version) to confirm which release is running.
+export const APP_VERSION = "${STAMP}";
+`,
+);
+console.log(`✓ version.ts stamped: ${STAMP}`);
+
 // ---------------------------------------------------- 3. production gitignore
 writeFileSync(join(STAGE, ".gitignore"), `# dependencies
 node_modules
