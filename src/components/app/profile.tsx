@@ -19,7 +19,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { GENRES, MAX_GENRES } from "@/lib/genres";
-import { api, HIDE_MINE_KEY, mineKeys, norm } from "./api";
+import { api, deleteProfile, fetchProfile, HIDE_MINE_KEY, mineKeys, norm } from "./api";
 import { useApp } from "./ctx";
 import { Avatar, EmptyState, MangaCard } from "./bits";
 import { FlagProfileDialog } from "./moderation";
@@ -169,9 +169,11 @@ export function ProfileView({ username, from }: { username: string; from: "home"
 
   useEffect(() => {
     let alive = true;
-    api(`/api/profiles/${encodeURIComponent(username)}`)
-      .then(r => r.json())
-      .then((d: Full & { error?: string }) => {
+    // fetchProfile tries /api/profiles/<u> and quietly retries the mirror at
+    // /api/directory/<u> if this deployment's primary module is broken — the
+    // same self-healing the directory list already has.
+    fetchProfile(username)
+      .then(d => {
         if (!alive) return;
         if (d.error) setError(d.error);
         else {
@@ -202,13 +204,13 @@ export function ProfileView({ username, from }: { username: string; from: "home"
   };
 
   const removeProfile = async () => {
-    const r = await api(`/api/profiles/${encodeURIComponent(username)}`, { method: "DELETE" });
-    if (r.ok) {
+    // Same primary → mirror failover as the page load, for admin removals.
+    try {
+      await deleteProfile(username);
       toast(`Removed @${username}'s profile`);
       setView({ name: "discover" });
-    } else {
-      const d = await r.json().catch(() => ({}) as Record<string, unknown>);
-      toast.error(String(d.error || "Couldn't remove that profile"));
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Couldn't remove that profile");
     }
   };
 

@@ -7,9 +7,9 @@ import { APP_VERSION } from "@/lib/version";
 //
 // Open this on your deployed site whenever something misbehaves: it reports
 // the environment, does a real database round-trip and probes the community
-// directory endpoint — turning "Something went wrong" into an exact,
-// actionable answer (missing env vars, unreachable database, missing tables,
-// a broken deployed route…).
+// directory + profile-page endpoints — turning "Something went wrong" into
+// an exact, actionable answer (missing env vars, unreachable database,
+// missing tables, a broken deployed route…).
 
 // The health check must reflect the moment it is opened, never a cached or
 // prerendered answer (the /api/profiles 405 incident taught us not to
@@ -122,6 +122,56 @@ export async function GET(req: Request) {
     };
   }
   checks.directory = directory;
+
+  // ---- profile page probe --------------------------------------------------
+  // The probe above caught the first incident (GET /api/profiles → 405). The
+  // second one broke the deployed modules under /api/profiles/<username>
+  // instead: Discover kept working (its mirror answered) while every
+  // "open a profile" landed on the Try again screen. So health also opens a
+  // real reader's profile the way a browser does: `get` = the status of that
+  // request, and when it isn't 200, `allow` = the HTTP methods the deployed
+  // module actually exports (a 405 with `allow` missing GET is the exact
+  // fingerprint; a bare 404 means the route folder isn't deployed at all).
+  let profilePage: Record<string, unknown> = { skipped: "no accounts yet — the probe needs one real reader" };
+  if (dbOk && users > 0) {
+    try {
+      const first = await db.user.findFirst({ orderBy: { id: "asc" }, select: { username: true } });
+      if (first) {
+        const origin = new URL(req.url).origin;
+        const path = `/api/profiles/${encodeURIComponent(first.username)}`;
+        const gr = await fetch(`${origin}${path}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),
+        });
+        profilePage = { get: gr.status, username: first.username };
+        if (gr.status !== 200) {
+          const or = await fetch(`${origin}${path}`, {
+            method: "OPTIONS",
+            cache: "no-store",
+            signal: AbortSignal.timeout(10000),
+          });
+          profilePage = { get: gr.status, options: or.status, allow: or.headers.get("allow"), username: first.username };
+        }
+        if (gr.status === 405 || gr.status === 404) {
+          advice.push(
+            "The profile endpoint /api/profiles/<username> is broken in this deployment " +
+            (gr.status === 405
+              ? "(its deployed module has no GET export). "
+              : "(its deployed route is missing). ") +
+            "The app heals itself by falling back to /api/directory/<username>, so profile pages keep opening. " +
+            "To repair the original: in your GitHub project folder delete the src/app/api/profiles folder, " +
+            "re-copy it from the latest release zip, commit and push.",
+          );
+        }
+      }
+    } catch (err) {
+      profilePage = {
+        error: err instanceof Error ? err.message.split("\n")[0].slice(0, 200) : "probe failed",
+        note: "the function could not call itself — this only matters if profile pages also fail",
+      };
+    }
+  }
+  checks.profilePage = profilePage;
 
   // Critical health = database reachable + DATABASE_URL set. A missing
   // AUTH_SECRET is degraded-but-working (sessions fall back to a derived key),

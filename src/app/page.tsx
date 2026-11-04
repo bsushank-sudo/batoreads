@@ -20,7 +20,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
-import { api, fromDTO, norm, sameTitle, LEGACY_KEY, LIB_KEY, LIKED_KEY, TOKEN_KEY } from "@/components/app/api";
+import { api, fromDTO, norm, postLike, sameTitle, LEGACY_KEY, LIB_KEY, LIKED_KEY, TOKEN_KEY } from "@/components/app/api";
 import { AppProvider, useApp, type AppState, type ImportEntry, type SyncState } from "@/components/app/ctx";
 import { AuthDialog } from "@/components/app/auth";
 import { AnnounceDialog, AnnouncementBanner } from "@/components/app/announce";
@@ -787,9 +787,9 @@ export default function Home() {
     likedRef.current = optimistic; // sync immediately for consecutive toggles
     setLiked(optimistic);
     try {
-      const r = await api(`/api/profiles/${encodeURIComponent(username)}/like`, { method: "POST" });
-      if (!r.ok) throw new Error();
-      const d: { liked: boolean; likes: number } = await r.json();
+      // postLike tries /api/profiles/<u>/like and quietly retries the mirror
+      // at /api/directory/<u>/like if this deployment's primary is broken.
+      const d = await postLike(username);
       const fixed = new Set(likedRef.current);
       if (d.liked) fixed.add(username); else fixed.delete(username);
       likedRef.current = fixed;

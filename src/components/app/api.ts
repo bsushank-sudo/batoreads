@@ -1,5 +1,5 @@
 // Client fetch helper + tiny utilities shared by every view.
-import type { LibItem, ListKey } from "./types";
+import type { LibItem, ListKey, ProfileSummary } from "./types";
 
 export const TOKEN_KEY = "batoreads:token";
 export const LIB_KEY = (u: string) => `batoreads:lib:${u}`;
@@ -62,6 +62,121 @@ export async function fetchDirectory(query: string): Promise<Response | null> {
     if (path === primary) directoryPrimaryBroken = true;
   }
   return last; // both endpoints broken — surface the host's answer
+}
+
+/** One reader's full profile payload (GET /api/profiles/<u> shape).
+ *  `error` is present exactly when the server answered with a problem — the
+ *  profile view checks it first, same contract the raw fetch had. */
+export type ProfilePayload = { profile: ProfileSummary; items: LibItem[]; error?: string };
+
+/** Read a response and decide what kind of answer it is.
+ *
+ *  - ok:            the module answered 200 — `body` is its parsed JSON.
+ *  - answered:      the module genuinely replied — 401 "Sign in to like
+ *                   shelves", 404 {error:"No reader with that username"}, a
+ *                   503 database outage… `error` is its message.
+ *  - broken:        the deployed route module itself is missing or wrong —
+ *                   a 405 (module exports no handler for the method) or a
+ *                   bare 404 (route folder absent; the built-in 404 carries
+ *                   no JSON error). That is the fingerprint of the production
+ *                   incidents, and the caller quietly retries at the mirror.
+ *
+ *  Consumes the body — callers work from the returned fields only. */
+type Answer =
+  | { ok: true; body: Record<string, unknown> }
+  | { ok: false; answered: true; error: string }
+  | { ok: false; answered: false };
+
+async function probe(path: string, init?: RequestInit): Promise<Answer | null> {
+  let r: Response;
+  try {
+    r = await api(path, init);
+  } catch {
+    return null; // network-level failure — caller reports "network error"
+  }
+  const body = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+  const error = body && typeof body.error === "string" ? body.error : null;
+  if (r.ok) return { ok: true, body: (body as Record<string, unknown>) ?? {} };
+  // 405 = the deployed module has no handler for this method; 404 with no
+  // JSON error = the route folder itself is missing. Both mean the path's
+  // deployed code is broken *in this deployment* — anything else (401, 400,
+  // a JSON 404, 500, 503…) is a real answer for the whole deployment.
+  const broken = r.status === 405 || (r.status === 404 && !error);
+  return broken
+    ? { ok: false, answered: false }
+    : { ok: false, answered: true, error: error ?? `The server couldn't answer right now (${r.status})` };
+}
+
+/** GET one reader's full profile with the same failover as the directory.
+ *
+ * Primary: /api/profiles/<username>; mirror: /api/directory/<username> — the
+ * identical, self-contained endpoint added when a deployment broke the
+ * modules under /api/profiles and every "open a profile" landed on the Try
+  * again screen (see src/app/api/directory/[username]/route.ts). Resolves
+ * with the payload — or the server's error message — and rejects only on
+ * network-level failures. As with fetchDirectory, a broken primary is
+ * remembered only for this page session, so a repair is picked up on the
+ * next visit and a broken primary costs at most one wasted request. */
+let profileGetBroken = false; // in-session only, see above
+
+export async function fetchProfile(username: string): Promise<ProfilePayload> {
+  const primary = `/api/profiles/${encodeURIComponent(username)}`;
+  const mirror = `/api/directory/${encodeURIComponent(username)}`;
+  const order = profileGetBroken ? [mirror, primary] : [primary, mirror];
+  for (const path of order) {
+    const a = await probe(path);
+    if (a === null) throw new Error("network");
+    if (a.ok) {
+      if (path === primary) profileGetBroken = false; // healed
+      return a.body as unknown as ProfilePayload;
+    }
+    if (a.answered) return { error: a.error };
+    if (path === primary) profileGetBroken = true; // broken — quietly try the mirror
+  }
+  return { error: "Profiles can't be opened in this deployment right now — open /api/health in a new tab for details" };
+}
+
+/** POST a like / unlike with the same failover. Resolves { liked, likes } on
+ *  success and rejects with the server's error message otherwise — the
+ *  caller's optimistic state rolls back either way. */
+let likePostBroken = false; // in-session only, see fetchProfile
+
+export async function postLike(username: string): Promise<{ liked: boolean; likes: number }> {
+  const primary = `/api/profiles/${encodeURIComponent(username)}/like`;
+  const mirror = `/api/directory/${encodeURIComponent(username)}/like`;
+  const order = likePostBroken ? [mirror, primary] : [primary, mirror];
+  for (const path of order) {
+    const a = await probe(path, { method: "POST" });
+    if (a === null) throw new Error("Couldn't reach the server — try again");
+    if (a.ok) {
+      if (path === primary) likePostBroken = false; // healed
+      return a.body as unknown as { liked: boolean; likes: number };
+    }
+    if (a.answered) throw new Error(a.error);
+    if (path === primary) likePostBroken = true; // broken — quietly try the mirror
+  }
+  throw new Error("Couldn't reach the server — try again");
+}
+
+/** Owner moderation: DELETE a profile with the same failover. Resolves on
+ *  success, rejects with the server's error message otherwise. */
+let profileDeleteBroken = false; // in-session only, see fetchProfile
+
+export async function deleteProfile(username: string): Promise<void> {
+  const primary = `/api/profiles/${encodeURIComponent(username)}`;
+  const mirror = `/api/directory/${encodeURIComponent(username)}`;
+  const order = profileDeleteBroken ? [mirror, primary] : [primary, mirror];
+  for (const path of order) {
+    const a = await probe(path, { method: "DELETE" });
+    if (a === null) throw new Error("Couldn't remove that profile — try again");
+    if (a.ok) {
+      if (path === primary) profileDeleteBroken = false; // healed
+      return;
+    }
+    if (a.answered) throw new Error(a.error);
+    if (path === primary) profileDeleteBroken = true; // broken — quietly try the mirror
+  }
+  throw new Error("Couldn't remove that profile — try again");
 }
 
 export async function copyText(text: string) {
