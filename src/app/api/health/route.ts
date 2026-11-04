@@ -74,17 +74,22 @@ export async function GET(req: Request) {
     advice.push("The database works but has no accounts — sign up, or run the seed once: `DATABASE_URL=\"…\" node scripts/seed.mjs`.");
   }
 
-  // ---- community directory probe -----------------------------------------
-  // Born from the production 405 incident: the deployed build served
-  // GET /api/profiles as "405 Method Not Allowed" while every other route —
-  // including /api/profiles/<username>! — worked, and the same code built
-  // clean everywhere. Something was wrong with exactly that deployed route
-  // module, and nothing on the surface could say what. So health now asks
-  // the route itself, from inside the deployment, and reports the exact
-  // truth: `get` = what a browser gets, and when it isn't 200, `allow` = the
-  // HTTP methods the deployed module actually exports (Next auto-answers
-  // 405 for any method it doesn't — an `allow` without GET is the exact
-  // fingerprint of the incident).
+  // ---- community directory probe (primary + mirror) ------------------------
+  // Born from the production incidents. Nov 2026 #1: the deployed build
+  // served GET /api/profiles as 405 while everything else worked. Nov 2026
+  // #2 (the file mixup): the two route.ts files under src/app/api/profiles
+  // got their contents crossed during a repair re-copy — the list path ended
+  // up exporting the [username] module's methods (DELETE!) and its GET threw
+  // 500, while the mirror served 200 and the deployed client didn't retry on
+  // 500 yet. So health now reports the whole picture:
+  //   - get:     what a browser gets from /api/profiles
+  //   - mirror:  the same request to /api/directory (what the app falls
+  //              back to — 200 = the community works even while broken)
+  //   - allow:   when get ≠ 200, the methods the deployed module exports
+  //   - foreignMethods: methods in `allow` the release NEVER exports at that
+  //              path — proof the deployed file isn't the release copy
+  //              (the release list route is GET-only; DELETE/POST/PUT/PATCH
+  //              there = stale, hand-edited, or two route.ts files crossed)
   let directory: Record<string, unknown> = { skipped: "probe failed before it could run" };
   try {
     const origin = new URL(req.url).origin;
@@ -94,25 +99,49 @@ export async function GET(req: Request) {
     });
     directory = { get: gr.status };
     if (gr.status !== 200) {
-      // Also ask which methods the deployed module exports — this is what
-      // tells a broken module (no GET in `allow`) apart from a routing/infra
-      // problem (404 for OPTIONS too, or an error before any route matched).
+      // Which methods does the deployed module export? A 405 without GET or
+      // a missing-GET `allow` is incident #1's fingerprint; methods the
+      // release never exports there is incident #2's.
       const or = await fetch(`${origin}/api/profiles`, {
         method: "OPTIONS",
         cache: "no-store",
         signal: AbortSignal.timeout(10000),
       });
-      directory = { get: gr.status, options: or.status, allow: or.headers.get("allow") };
+      const allow = or.headers.get("allow") ?? "";
+      directory = { get: gr.status, options: or.status, allow };
+      const foreign = allow.split(",").map(s => s.trim())
+        .filter(m => m && !["GET", "HEAD", "OPTIONS"].includes(m));
+      if (foreign.length) directory.foreignMethods = foreign;
     }
-    if (gr.status === 405 || gr.status === 404) {
+    // The mirror: what the app falls back to when the primary is broken.
+    const mr = await fetch(`${origin}/api/directory`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10000),
+    });
+    directory.mirror = mr.status;
+
+    if (gr.status !== 200) {
+      const how = gr.status === 405
+        ? "(its deployed module has no GET export)"
+        : gr.status === 404
+          ? "(its deployed route is missing)"
+          : gr.status === 500
+            ? "(its deployed module throws an error)"
+            : `(HTTP ${gr.status})`;
+      const foreign = (directory.foreignMethods as string[] | undefined) ?? [];
+      const mirrorWorks = mr.status === 200;
       advice.push(
-        "The community directory endpoint /api/profiles is broken in this deployment " +
-        (gr.status === 405
-          ? "(its deployed module has no GET export). "
-          : "(its deployed route is missing). ") +
-        "The app heals itself by falling back to /api/directory, so Discover and Rankings keep working. " +
-        "To repair the original: in your GitHub project folder delete the src/app/api/profiles folder, " +
-        "re-copy it from the latest release zip, commit and push.",
+        `The community directory endpoint /api/profiles is broken in this deployment ${how}. ` +
+        (foreign.length
+          ? `Its deployed module answers with methods the release never exports there (${foreign.join(", ")}) — ` +
+            "the file at src/app/api/profiles/route.ts in your GitHub repo is NOT the release copy: it's stale, hand-edited, or the two route.ts files under src/app/api/profiles got their contents crossed " +
+            "(the release list route exports GET only — DELETE belongs to src/app/api/profiles/[username]/route.ts, and both files are named route.ts, so a manual re-copy can swap them). "
+          : "") +
+        (mirrorWorks
+          ? "The app heals itself by falling back to /api/directory, so the community keeps working. "
+          : `Its mirror /api/directory also answers ${mr.status} — the failure is in code both endpoints share, not a stale file. `) +
+        "To repair the primary: in your GitHub project folder delete the src/app/api/profiles folder, " +
+        "re-copy it from the latest release zip (each route.ts at its own path — don't paste one file's contents into the other), commit and push.",
       );
     }
   } catch (err) {

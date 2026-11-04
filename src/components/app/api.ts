@@ -27,15 +27,18 @@ export async function api(path: string, init?: RequestInit) {
  *
  * Primary: /api/profiles. Mirror: /api/directory — an identical, independent
  * endpoint added after the production 405 incident (see
- * src/app/api/directory/route.ts). A 404/405 from one endpoint means its
- * deployed route module is missing or broken — a defect the other endpoint,
- * by construction, cannot share — so we quietly retry there. The memory of
- * a broken primary lasts only the current page session: every fresh visit
- * re-checks the primary first, so a repaired endpoint is picked up
- * immediately and a broken one costs at most one wasted request per visit.
- * Any other status (503 database outage, 500…) is a real server-side answer
- * for the whole deployment and is returned as-is. Returns null only for
- * network-level failures.
+ * src/app/api/directory/route.ts). A 404/405/500 from one endpoint means its
+ * deployed route module is missing, has no handler, or throws — a defect
+ * the other endpoint, by construction, cannot share — so we quietly retry
+ * there. (500 used to be treated as a real server-wide answer, until the
+ * Nov 2026 file-mixup incident: the deployed primary threw a 500 from a
+ * wrong file pasted at its path while the mirror served 200.) A 503
+ * database outage is still returned as-is: the mirror shares the database
+ * and would answer identically. The memory of a broken primary lasts only
+ * the current page session: every fresh visit re-checks the primary first,
+ * so a repaired endpoint is picked up immediately and a broken one costs at
+ * most one wasted request per visit. Returns null only for network-level
+ * failures.
  */
 let directoryPrimaryBroken = false; // in-session only, see above
 
@@ -53,10 +56,23 @@ export async function fetchDirectory(query: string): Promise<Response | null> {
     }
     last = r;
     if (r.ok) {
-      if (path === primary) directoryPrimaryBroken = false; // healed
-      return r;
+      // A 200 with a wrong-shaped body still means a wrong file sits at this
+      // path (the Nov 2026 file-mixup: a route module from elsewhere answered
+      // 200 with its own payload) — so validate the directory shape, not
+      // just the status, before trusting it. The body is re-serialized into
+      // a fresh Response so the caller's contract (a Response it .json()s)
+      // stays identical.
+      const body = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+      if (body && Array.isArray(body.profiles)) {
+        if (path === primary) directoryPrimaryBroken = false; // healed
+        return new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+    } else if (r.status !== 404 && r.status !== 405 && r.status !== 500) {
+      return r; // a real server-side answer (e.g. a 503 database outage)
     }
-    if (r.status !== 404 && r.status !== 405) return r;
     // this endpoint is broken in this deployment — remember it (if primary)
     // and quietly try the other one
     if (path === primary) directoryPrimaryBroken = true;
@@ -71,21 +87,24 @@ export type ProfilePayload = { profile: ProfileSummary; items: LibItem[]; error?
 
 /** Read a response and decide what kind of answer it is.
  *
- *  - ok:            the module answered 200 — `body` is its parsed JSON.
- *  - answered:      the module genuinely replied — 401 "Sign in to like
- *                   shelves", 404 {error:"No reader with that username"}, a
- *                   503 database outage… `error` is its message.
- *  - broken:        the deployed route module itself is missing or wrong —
- *                   a 405 (module exports no handler for the method) or a
- *                   bare 404 (route folder absent; the built-in 404 carries
- *                   no JSON error). That is the fingerprint of the production
- *                   incidents, and the caller quietly retries at the mirror.
+ *  - ok:       the module answered 200 — `body` is its parsed JSON.
+ *  - answered: the module genuinely replied — 401 "Sign in to like shelves",
+ *              404 {error:"No reader with that username"}, a 503 database
+ *              outage… `error` is its message.
+ *  - broken:   the deployed route module itself is defective — the three
+ *              fingerprints of the production incidents: a 405 (module
+ *              exports no handler for the method), a bare 404 (route folder
+ *              absent — the host's built-in 404 carries no JSON), or a 500
+ *              (the module throws — e.g. a wrong file pasted at that path
+ *              while the sibling mirror is intact). `error` keeps the
+ *              module's message so the caller can surface it if the mirror
+ *              fails too.
  *
  *  Consumes the body — callers work from the returned fields only. */
 type Answer =
-  | { ok: true; body: Record<string, unknown> }
-  | { ok: false; answered: true; error: string }
-  | { ok: false; answered: false };
+  | { kind: "ok"; body: Record<string, unknown> }
+  | { kind: "answered"; error: string }
+  | { kind: "broken"; error: string | null };
 
 async function probe(path: string, init?: RequestInit): Promise<Answer | null> {
   let r: Response;
@@ -96,15 +115,14 @@ async function probe(path: string, init?: RequestInit): Promise<Answer | null> {
   }
   const body = (await r.json().catch(() => null)) as Record<string, unknown> | null;
   const error = body && typeof body.error === "string" ? body.error : null;
-  if (r.ok) return { ok: true, body: (body as Record<string, unknown>) ?? {} };
-  // 405 = the deployed module has no handler for this method; 404 with no
-  // JSON error = the route folder itself is missing. Both mean the path's
-  // deployed code is broken *in this deployment* — anything else (401, 400,
-  // a JSON 404, 500, 503…) is a real answer for the whole deployment.
-  const broken = r.status === 405 || (r.status === 404 && !error);
-  return broken
-    ? { ok: false, answered: false }
-    : { ok: false, answered: true, error: error ?? `The server couldn't answer right now (${r.status})` };
+  if (r.ok) return { kind: "ok", body: (body as Record<string, unknown>) ?? {} };
+  // 405 = no handler for this method · 404 with no JSON error = the route
+  // folder itself is missing · 500 = the module throws from its own defect
+  // (a stale or swapped file at that path). Anything else (401, 400, a JSON
+  // 404, 503…) is a real answer for the whole deployment.
+  if (r.status === 405 || r.status === 500 || (r.status === 404 && !error))
+    return { kind: "broken", error };
+  return { kind: "answered", error: error ?? `The server couldn't answer right now (${r.status})` };
 }
 
 /** GET one reader's full profile with the same failover as the directory.
@@ -123,17 +141,28 @@ export async function fetchProfile(username: string): Promise<ProfilePayload> {
   const primary = `/api/profiles/${encodeURIComponent(username)}`;
   const mirror = `/api/directory/${encodeURIComponent(username)}`;
   const order = profileGetBroken ? [mirror, primary] : [primary, mirror];
+  let lastError: string | null = null; // surfaced if the mirror is broken too
   for (const path of order) {
     const a = await probe(path);
     if (a === null) throw new Error("network");
-    if (a.ok) {
-      if (path === primary) profileGetBroken = false; // healed
-      return a.body as unknown as ProfilePayload;
+    if (a.kind === "ok") {
+      // 200 with a wrong-shaped body = a module from another route sits at
+      // this path (the Nov 2026 file-mixup: the [username] path answered 200
+      // with the directory list payload) — treat it as broken, not as ok.
+      const b = a.body as Partial<ProfilePayload>;
+      if (b.profile && Array.isArray(b.items)) {
+        if (path === primary) profileGetBroken = false; // healed
+        return a.body as unknown as ProfilePayload;
+      }
+      lastError = "The server answered with a malformed profile payload";
+    } else if (a.kind === "answered") {
+      return { error: a.error };
+    } else {
+      lastError = a.error;
     }
-    if (a.answered) return { error: a.error };
     if (path === primary) profileGetBroken = true; // broken — quietly try the mirror
   }
-  return { error: "Profiles can't be opened in this deployment right now — open /api/health in a new tab for details" };
+  return { error: lastError ?? "Profiles can't be opened in this deployment right now — open /api/health in a new tab for details" };
 }
 
 /** POST a like / unlike with the same failover. Resolves { liked, likes } on
@@ -145,17 +174,27 @@ export async function postLike(username: string): Promise<{ liked: boolean; like
   const primary = `/api/profiles/${encodeURIComponent(username)}/like`;
   const mirror = `/api/directory/${encodeURIComponent(username)}/like`;
   const order = likePostBroken ? [mirror, primary] : [primary, mirror];
+  let lastError: string | null = null; // surfaced if the mirror is broken too
   for (const path of order) {
     const a = await probe(path, { method: "POST" });
     if (a === null) throw new Error("Couldn't reach the server — try again");
-    if (a.ok) {
-      if (path === primary) likePostBroken = false; // healed
-      return a.body as unknown as { liked: boolean; likes: number };
+    if (a.kind === "ok") {
+      // 200 with a wrong-shaped body = a module from another route sits at
+      // this path — treat it as broken, not as ok.
+      const b = a.body as Record<string, unknown>;
+      if (typeof b.liked === "boolean" && typeof b.likes === "number") {
+        if (path === primary) likePostBroken = false; // healed
+        return b as unknown as { liked: boolean; likes: number };
+      }
+      lastError = "The server answered with a malformed like payload";
+    } else if (a.kind === "answered") {
+      throw new Error(a.error);
+    } else {
+      lastError = a.error;
     }
-    if (a.answered) throw new Error(a.error);
     if (path === primary) likePostBroken = true; // broken — quietly try the mirror
   }
-  throw new Error("Couldn't reach the server — try again");
+  throw new Error(lastError ?? "Couldn't reach the server — try again");
 }
 
 /** Owner moderation: DELETE a profile with the same failover. Resolves on
@@ -166,17 +205,26 @@ export async function deleteProfile(username: string): Promise<void> {
   const primary = `/api/profiles/${encodeURIComponent(username)}`;
   const mirror = `/api/directory/${encodeURIComponent(username)}`;
   const order = profileDeleteBroken ? [mirror, primary] : [primary, mirror];
+  let lastError: string | null = null; // surfaced if the mirror is broken too
   for (const path of order) {
     const a = await probe(path, { method: "DELETE" });
     if (a === null) throw new Error("Couldn't remove that profile — try again");
-    if (a.ok) {
-      if (path === primary) profileDeleteBroken = false; // healed
-      return;
+    if (a.kind === "ok") {
+      // 200 without { ok: true } = a module from another route sits at this
+      // path — treat it as broken, not as ok.
+      if (a.body.ok === true) {
+        if (path === primary) profileDeleteBroken = false; // healed
+        return;
+      }
+      lastError = "The server answered with a malformed removal payload";
+    } else if (a.kind === "answered") {
+      throw new Error(a.error);
+    } else {
+      lastError = a.error;
     }
-    if (a.answered) throw new Error(a.error);
     if (path === primary) profileDeleteBroken = true; // broken — quietly try the mirror
   }
-  throw new Error("Couldn't remove that profile — try again");
+  throw new Error(lastError ?? "Couldn't remove that profile — try again");
 }
 
 export async function copyText(text: string) {

@@ -1,4 +1,4 @@
 // App build marker — STAMPED by scripts/build-zip.mjs at packaging time.
-// This zip: 2026-11-04+e0a631f. Compare with the footer of your live site (or
+// This zip: 2026-11-04+5c3eec8. Compare with the footer of your live site (or
 // /api/health → version) to confirm which release is running.
-export const APP_VERSION = "2026-11-04+e0a631f";
+export const APP_VERSION = "2026-11-04+5c3eec8";
