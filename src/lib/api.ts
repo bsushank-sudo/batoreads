@@ -68,19 +68,36 @@ export function infraError(err: unknown): NextResponse | null {
  * cause of every 503/500 is attributable to its endpoint. Both branches log
  * the underlying error — the response stays friendly, the log stays truthful,
  * so a misleading status can never hide what actually happened.
+ *
+ * The same label is also stamped onto every response as the `x-batr-route`
+ * header — the route's FINGERPRINT. /api/health records it for each endpoint
+ * it probes, so "which route.ts is actually deployed at this path" is
+ * answered by one glance at the health output instead of only by the host's
+ * function logs — the file-mixup incidents (a route module answering from the
+ * wrong path, even with a 200) were invisible to status-only probes before
+ * this existed.
  */
 export async function handle(fn: () => Promise<NextResponse>, label = "api"): Promise<NextResponse> {
+  let res: NextResponse;
   try {
-    return await fn();
+    res = await fn();
   } catch (err) {
     const infra = infraError(err);
     if (infra) {
       // Environment/DB problem (503 family, incl. 409 username collision) —
       // log the raw error so the platform log names the real cause.
       console.error(`[api:${label}] infrastructure error (→ ${infra.status}):`, err);
-      return infra;
+      res = infra;
+    } else {
+      console.error(`[api:${label}] unhandled error (→ 500):`, err);
+      // routeId rides along so a pasted error message names its module
+      res = NextResponse.json(
+        { error: "Server error — please try again in a moment", routeId: label },
+        { status: 500 },
+      );
     }
-    console.error(`[api:${label}] unhandled error (→ 500):`, err);
-    return jsonError("Server error — please try again in a moment", 500);
   }
+  // Fingerprint: whichever module answered, the response says who it is.
+  res.headers.set("x-batr-route", label);
+  return res;
 }

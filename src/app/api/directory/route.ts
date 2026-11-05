@@ -1,74 +1,49 @@
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
 import { getSessionUser } from "@/lib/auth";
-import { getRole } from "@/lib/roles";
-import { parseGenres, toItemDTO } from "@/lib/profiles";
+import { profileSummaries } from "@/lib/profiles";
+import { isGenre } from "@/lib/genres";
 import { handle } from "@/lib/api";
 
-// /api/directory/<username> — a self-contained mirror of GET/DELETE
-// /api/profiles/<username>.
+// /api/directory — a self-contained mirror of GET /api/profiles.
 //
-// Why a duplicate? The same insurance policy as ../route.ts (see the long
-// comment there), extended to the profile pages: a later deployment incident
-// left the deployed route modules under /api/profiles broken, so every
-// "open a profile" ended on the Try again screen even though the source code
-// was correct and Discover (already failover-protected) kept working. This
-// path is fresh namespace the release zip always overwrites, and — like the
-// directory mirror — deliberately imports NOTHING from src/app/api/profiles/**,
-// so no broken or stale deployed module there can shadow or poison it.
-// The client (fetchProfile / deleteProfile in src/components/app/api.ts) tries
-// /api/profiles/<username> first and falls back here automatically, remembering
-// which side answered; /api/health probes the primary and reports the truth.
+// Why a duplicate endpoint? The production 405 incident (Nov 2026): the
+// deployed build served GET /api/profiles as "405 Method Not Allowed" —
+// Next.js auto-answers 405 for a route whose deployed module exports no GET —
+// while the very same code built and served 200 everywhere else, profile
+// pages under /api/profiles/<username> kept working, and every redeploy of
+// the same files failed identically. Conclusion: the module the host
+// actually deploys at that one path was broken on the host side, in a way
+// invisible from the source repo. This endpoint is the insurance policy: a
+// fresh path that no stale or hand-edited src/app/api/profiles/route.ts in
+// the host's repo can ever shadow — the release zip always overwrites this
+// exact file — serving the identical payload from the identical library
+// call.
+//
+// Deliberately does NOT import anything from ../profiles/route.ts: if the
+// deployed module there is broken, the mirror must not inherit it. The
+// client (fetchDirectory in src/components/app/api.ts) tries /api/profiles
+// first and falls back here automatically, remembering which one answered;
+// /api/health probes /api/profiles and reports the truth (checks.directory),
+// so the original endpoint can be repaired later without urgency.
 
-// Serves per-viewer like state → must execute on every request, never a
-// build-time prerender (the /api/profiles 405 incident taught us not to leave
-// route caching behaviour to chance).
+// Same contract as /api/profiles: per-viewer like state means this must run
+// on every request — never a build-time prerender (the 405 incident taught
+// us not to leave route caching behaviour to chance).
 export const dynamic = "force-dynamic";
 
-// One reader's public profile + full library.
-export async function GET(req: Request, { params }: { params: Promise<{ username: string }> }) {
-  return handle(async () => {
-    const { username } = await params;
-    const user = await db.user.findUnique({
-      where: { username },
-      include: { items: { orderBy: { addedAt: "desc" } } },
-    });
-    if (!user) return NextResponse.json({ error: "No reader with that username" }, { status: 404 });
-
-    let liked = false;
-    const viewer = await getSessionUser(req);
-    if (viewer && viewer.id !== user.id) {
-      const row = await db.like.findUnique({
-        where: { giverId_receiverId: { giverId: viewer.id, receiverId: user.id } },
-      });
-      liked = !!row;
-    }
-    return NextResponse.json({
-      profile: {
-        username: user.username, tagline: user.tagline, accent: user.accent, isAdmin: user.isAdmin,
-        role: getRole(user),
-        likes: user.likes, itemCount: user.items.length, joinedAt: user.createdAt.toISOString(),
-        genres: parseGenres(user.genres),
-        top: [], liked,
-      },
-      items: user.items.map(toItemDTO),
-    });
-  }, "profile-mirror");
-}
-
-// Owner moderation: remove a profile (e.g. demo/abuse accounts).
-export async function DELETE(req: Request, { params }: { params: Promise<{ username: string }> }) {
+export async function GET(req: Request) {
   return handle(async () => {
     const viewer = await getSessionUser(req);
-    if (!viewer?.isAdmin) return NextResponse.json({ error: "Owner only" }, { status: 403 });
-    const { username } = await params;
-    const target = await db.user.findUnique({ where: { username }, include: { gives: { select: { receiverId: true } } } });
-    if (!target) return NextResponse.json({ error: "No reader with that username" }, { status: 404 });
-    if (target.isAdmin) return NextResponse.json({ error: "The owner account can't be removed here — use Delete account instead" }, { status: 400 });
-    await db.$transaction([
-      ...target.gives.map(g => db.user.update({ where: { id: g.receiverId }, data: { likes: { decrement: 1 } } })),
-      db.user.delete({ where: { id: target.id } }),
-    ]);
-    return NextResponse.json({ ok: true });
-  }, "profile-mirror");
+    const params = new URL(req.url).searchParams;
+    const sortParam = params.get("sort");
+    const sort = sortParam === "new" || sortParam === "items" ? sortParam : "likes";
+    // Taste filter: a genre from the shared vocabulary, or the special
+    // "mine" (readers sharing at least one of the viewer's own favourites).
+    // Unknown values are ignored rather than 400'd — a stale chip from an
+    // old device should never break the directory for anyone.
+    const genreParam = params.get("genre");
+    const genre = genreParam === "mine" || (genreParam && isGenre(genreParam)) ? genreParam : null;
+    const { profiles, genreCounts, mineCount } = await profileSummaries(sort, viewer?.id ?? null, genre);
+    return NextResponse.json({ profiles, genreCounts, mineCount });
+  }, "directory");
 }

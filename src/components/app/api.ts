@@ -91,14 +91,17 @@ export type ProfilePayload = { profile: ProfileSummary; items: LibItem[]; error?
  *  - answered: the module genuinely replied — 401 "Sign in to like shelves",
  *              404 {error:"No reader with that username"}, a 503 database
  *              outage… `error` is its message.
- *  - broken:   the deployed route module itself is defective — the three
+ *  - broken:   the deployed route module itself is defective — the four
  *              fingerprints of the production incidents: a 405 (module
  *              exports no handler for the method), a bare 404 (route folder
- *              absent — the host's built-in 404 carries no JSON), or a 500
+ *              absent — the host's built-in 404 carries no JSON), a 500
  *              (the module throws — e.g. a wrong file pasted at that path
- *              while the sibling mirror is intact). `error` keeps the
- *              module's message so the caller can surface it if the mirror
- *              fails too.
+ *              while the sibling mirror is intact), or a 400 carrying
+ *              batrBroken (the module's own param guard tripped — its
+ *              dynamic segment never arrived; the Nov 2026 incident where
+ *              the host's runtime handed a route an empty context).
+ *              `error` keeps the module's message so the caller can surface
+ *              it if the mirror fails too.
  *
  *  Consumes the body — callers work from the returned fields only. */
 type Answer =
@@ -118,9 +121,13 @@ async function probe(path: string, init?: RequestInit): Promise<Answer | null> {
   if (r.ok) return { kind: "ok", body: (body as Record<string, unknown>) ?? {} };
   // 405 = no handler for this method · 404 with no JSON error = the route
   // folder itself is missing · 500 = the module throws from its own defect
-  // (a stale or swapped file at that path). Anything else (401, 400, a JSON
-  // 404, 503…) is a real answer for the whole deployment.
-  if (r.status === 405 || r.status === 500 || (r.status === 404 && !error))
+  // (a stale or swapped file at that path) · 400 with batrBroken = the
+  // module's own param guard tripped (its dynamic segment never arrived —
+  // same defect class, now labeled by the route itself). Anything else
+  // (401, a plain 400, a JSON 404, 503…) is a real answer for the whole
+  // deployment.
+  if (r.status === 405 || r.status === 500 || (r.status === 404 && !error)
+      || (r.status === 400 && body?.batrBroken === true))
     return { kind: "broken", error };
   return { kind: "answered", error: error ?? `The server couldn't answer right now (${r.status})` };
 }

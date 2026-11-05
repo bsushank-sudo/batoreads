@@ -8,9 +8,10 @@ import { APP_VERSION } from "@/lib/version";
 //
 // Open this on your deployed site whenever something misbehaves: it reports
 // the environment, does a real database round-trip and probes the community
-// directory + profile-page endpoints — turning "Something went wrong" into
-// an exact, actionable answer (missing env vars, unreachable database,
-// missing tables, a broken deployed route…).
+// directory + profile-page endpoints AND each one's failover mirror — turning
+// "Something went wrong" into an exact, actionable answer (missing env vars,
+// unreachable database, missing tables, a broken deployed route, a broken
+// FALLBACK route, a wrong file pasted at a path…).
 
 // The health check must reflect the moment it is opened, never a cached or
 // prerendered answer (the /api/profiles 405 incident taught us not to
@@ -98,7 +99,12 @@ export async function GET(req: Request) {
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
     });
-    directory = { get: gr.status };
+    const gbody = (await gr.json().catch(() => null)) as Record<string, unknown> | null;
+    const gShape = !!gbody && Array.isArray(gbody.profiles);
+    // 200 with a wrong-shaped body = a module from another route sits at
+    // this path (the file-mixup) — a status-only probe can't see that. The
+    // routeId fingerprint names the module that actually answered.
+    directory = { get: gr.status, shape: gShape, routeId: gr.headers.get("x-batr-route") };
     if (gr.status !== 200) {
       // Which methods does the deployed module export? A 405 without GET or
       // a missing-GET `allow` is incident #1's fingerprint; methods the
@@ -109,7 +115,7 @@ export async function GET(req: Request) {
         signal: AbortSignal.timeout(10000),
       });
       const allow = or.headers.get("allow") ?? "";
-      directory = { get: gr.status, options: or.status, allow };
+      directory = { ...directory, options: or.status, allow };
       const foreign = allow.split(",").map(s => s.trim())
         .filter(m => m && !["GET", "HEAD", "OPTIONS"].includes(m));
       if (foreign.length) directory.foreignMethods = foreign;
@@ -119,12 +125,15 @@ export async function GET(req: Request) {
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
     });
+    const mb = (await mr.json().catch(() => null)) as Record<string, unknown> | null;
     directory.mirror = mr.status;
-    if (mr.status !== 200) {
+    directory.mirrorRouteId = mr.headers.get("x-batr-route");
+    if (mr.status === 200) {
+      directory.mirrorShape = !!mb && Array.isArray(mb.profiles);
+    } else {
       // A 500 from the mirror means the code both endpoints share is
       // throwing — capture the error message its JSON body carries so the
       // diagnosis doesn't need the host's function logs.
-      const mb = (await mr.json().catch(() => null)) as Record<string, unknown> | null;
       if (mb && typeof mb.error === "string") directory.mirrorError = mb.error;
     }
 
@@ -154,6 +163,22 @@ export async function GET(req: Request) {
         "(a folder deleted but never re-copied is exactly why this probe shows 404). After the deploy, this page must report get: 200.",
       );
     }
+    if (gr.status === 200 && !gShape) {
+      advice.push(
+        "/api/profiles answers 200 but with a payload that is not the community list — a route module from " +
+        "another path is answering there (the two route.ts files under src/app/api/profiles may have their contents crossed). " +
+        "The app heals itself by loading the community from /api/directory. To repair: delete the src/app/api/profiles folder " +
+        "in your project, re-copy it from the latest release zip, commit and push.",
+      );
+    }
+    const listRouteId = gr.headers.get("x-batr-route");
+    if (gr.status === 200 && listRouteId !== null && listRouteId !== "profiles") {
+      advice.push(
+        `The route answering /api/profiles identifies as "${listRouteId}" instead of "profiles" — the file at ` +
+        "src/app/api/profiles/route.ts in your repo is not the release copy (stale, hand-edited, or a route.ts twin got crossed). " +
+        "Re-copy it from the latest release zip.",
+      );
+    }
   } catch (err) {
     directory = {
       error: err instanceof Error ? err.message.split("\n")[0].slice(0, 200) : "probe failed",
@@ -162,15 +187,20 @@ export async function GET(req: Request) {
   }
   checks.directory = directory;
 
-  // ---- profile page probe --------------------------------------------------
+  // ---- profile page probe (primary + its fallback) ------------------------
   // The probe above caught the first incident (GET /api/profiles → 405). The
   // second one broke the deployed modules under /api/profiles/<username>
   // instead: Discover kept working (its mirror answered) while every
-  // "open a profile" landed on the Try again screen. So health also opens a
-  // real reader's profile the way a browser does: `get` = the status of that
-  // request, and when it isn't 200, `allow` = the HTTP methods the deployed
-  // module actually exports (a 405 with `allow` missing GET is the exact
-  // fingerprint; a bare 404 means the route folder isn't deployed at all).
+  // "open a profile" landed on the Try again screen. The third lesson came
+  // in Nov 2026: the FALLBACK route itself was the broken one (the host's
+  // router handed it no `params`, so every retry died with the same 500) —
+  // and this probe never noticed, because it only ever asked the primary.
+  // So the probe now opens a real reader's profile BOTH ways, validates the
+  // payload SHAPE of each answer (a 200 with a wrong-shaped body is how a
+  // crossed route.ts file hides from status-only probes), and records each
+  // answer's `x-batr-route` fingerprint — the label of the module that
+  // actually answered — so "which file is deployed at this path" is answered
+  // here, not only in the host's function logs.
   let profilePage: Record<string, unknown> = { skipped: "no accounts yet — the probe needs one real reader" };
   if (dbOk && users > 0) {
     try {
@@ -182,23 +212,91 @@ export async function GET(req: Request) {
           cache: "no-store",
           signal: AbortSignal.timeout(10000),
         });
-        profilePage = { get: gr.status, username: first.username };
+        const gbody = (await gr.json().catch(() => null)) as Record<string, unknown> | null;
+        const gShape = !!gbody && !!gbody.profile && Array.isArray(gbody.items);
+        profilePage = {
+          get: gr.status,
+          shape: gShape,
+          routeId: gr.headers.get("x-batr-route"), // null = a build older than fingerprints
+          username: first.username,
+        };
         if (gr.status !== 200) {
           const or = await fetch(`${origin}${path}`, {
             method: "OPTIONS",
             cache: "no-store",
             signal: AbortSignal.timeout(10000),
           });
-          profilePage = { get: gr.status, options: or.status, allow: or.headers.get("allow"), username: first.username };
+          profilePage = { ...profilePage, options: or.status, allow: or.headers.get("allow") };
         }
-        if (gr.status === 405 || gr.status === 404) {
+
+        // The fallback the client actually retries — the Nov 2026 blind spot.
+        const mr = await fetch(`${origin}/api/directory/${encodeURIComponent(first.username)}`, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(10000),
+        });
+        const mbody = (await mr.json().catch(() => null)) as Record<string, unknown> | null;
+        const merr = mbody && typeof mbody.error === "string" ? mbody.error : null;
+        const mShape = !!mbody && !!mbody.profile && Array.isArray(mbody.items);
+        profilePage.mirror = {
+          get: mr.status,
+          shape: mShape,
+          routeId: mr.headers.get("x-batr-route"),
+          ...(merr ? { error: merr } : {}),
+        };
+
+        const primaryOk = gr.status === 200 && gShape;
+        const mirrorOk = mr.status === 200 && mShape;
+        // e.g. "500" or "200 (200 but the wrong payload shape — a route module
+        // from another path is answering there)"
+        const how = (status: number, shape: boolean) =>
+          status === 200 && !shape
+            ? "200 with the wrong payload shape (a route module from another path is answering there)"
+            : `HTTP ${status}`;
+        if (!primaryOk && !mirrorOk) {
+          // The exact Nov 2026 state: nothing can open a profile — the primary
+          // is broken AND the fallback that should heal it is broken too.
+          advice.push(
+            "Profile pages cannot load in this deployment: BOTH the primary (/api/profiles/<username> → " +
+            `${how(gr.status, gShape)}) and its fallback (/api/directory/<username> → ${how(mr.status, mShape)}) are broken` +
+            (merr ? ` — the fallback's own message: "${merr}"` : "") +
+            ". To repair: delete the src/app/api/profiles AND src/app/api/directory folders in your GitHub project, " +
+            "re-copy both from the latest release zip (each route.ts at its own path), commit and push.",
+          );
+        } else if (!primaryOk) {
           advice.push(
             "The profile endpoint /api/profiles/<username> is broken in this deployment " +
-            (gr.status === 405
-              ? "(its deployed module has no GET export). "
-              : "(its deployed route is missing — the src/app/api/profiles folder isn't in your repo at all; re-copy it from the latest release zip and confirm src/app/api/profiles/[username]/route.ts exists on GitHub before pushing). ") +
-            "The app heals itself by falling back to /api/directory/<username>, so profile pages keep opening. " +
-            "To repair the original: re-copy the folder from the latest release zip, commit and push.",
+            `(${how(gr.status, gShape)}` +
+            (gr.status === 405 ? " — its deployed module has no GET export" : "") +
+            (gr.status === 404 ? " — its deployed route is missing: the src/app/api/profiles folder isn't in your repo at all" : "") +
+            "). The app heals itself by falling back to /api/directory/<username>, so profile pages keep opening. " +
+            "To repair the original: delete the src/app/api/profiles folder in your project, re-copy it from the latest release zip, commit and push.",
+          );
+        } else if (!mirrorOk) {
+          advice.push(
+            "The profile FALLBACK endpoint /api/directory/<username> is broken in this deployment " +
+            `(${how(mr.status, mShape)})` + (merr ? `: "${merr}"` : "") +
+            ". Profile pages currently open via the primary, but the failover insurance is out: any future damage to " +
+            "/api/profiles/<username> would leave profiles unreachable. Re-copy src/app/api/directory from the latest release zip, commit and push.",
+          );
+        }
+        // Fingerprint check: a 200 answering with another module's label is
+        // the crossed-file tell — status and shape alone can miss it when two
+        // same-shaped files swap paths.
+        const gRouteId = gr.headers.get("x-batr-route");
+        if (gr.status === 200 && gRouteId !== null && gRouteId !== "profile") {
+          advice.push(
+            `The route answering /api/profiles/<username> identifies as "${gRouteId}" instead of "profile" — ` +
+            "the file at src/app/api/profiles/[username]/route.ts in your repo is not the release copy " +
+            "(stale, hand-edited, or the two route.ts twins under src/app/api/profiles got their contents crossed). " +
+            "Re-copy it from the latest release zip.",
+          );
+        }
+        const mRouteId = mr.headers.get("x-batr-route");
+        if (mr.status === 200 && mRouteId !== null && mRouteId !== "profile-mirror") {
+          advice.push(
+            `The route answering /api/directory/<username> identifies as "${mRouteId}" instead of "profile-mirror" — ` +
+            "the file at src/app/api/directory/[username]/route.ts in your repo is not the release copy. " +
+            "Re-copy it from the latest release zip.",
           );
         }
       }
@@ -260,6 +358,6 @@ export async function GET(req: Request) {
       },
       time: new Date().toISOString(),
     },
-    { status: ok ? 200 : 503 },
+    { status: ok ? 200 : 503, headers: { "x-batr-route": "health" } },
   );
 }
