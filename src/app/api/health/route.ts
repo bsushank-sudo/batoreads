@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { infraProblem } from "@/lib/api";
+import { profileSummaries } from "@/lib/profiles";
 import { APP_VERSION } from "@/lib/version";
 
 // /api/health — deployment self-diagnosis.
@@ -119,6 +120,13 @@ export async function GET(req: Request) {
       signal: AbortSignal.timeout(10000),
     });
     directory.mirror = mr.status;
+    if (mr.status !== 200) {
+      // A 500 from the mirror means the code both endpoints share is
+      // throwing — capture the error message its JSON body carries so the
+      // diagnosis doesn't need the host's function logs.
+      const mb = (await mr.json().catch(() => null)) as Record<string, unknown> | null;
+      if (mb && typeof mb.error === "string") directory.mirrorError = mb.error;
+    }
 
     if (gr.status !== 200) {
       const how = gr.status === 405
@@ -139,9 +147,11 @@ export async function GET(req: Request) {
           : "") +
         (mirrorWorks
           ? "The app heals itself by falling back to /api/directory, so the community keeps working. "
-          : `Its mirror /api/directory also answers ${mr.status} — the failure is in code both endpoints share, not a stale file. `) +
+          : `Its mirror /api/directory also answers ${mr.status} — the failure is in code both endpoints share, not a stale file (checks.sharedCode below reports the raw error). `) +
         "To repair the primary: in your GitHub project folder delete the src/app/api/profiles folder, " +
-        "re-copy it from the latest release zip (each route.ts at its own path — don't paste one file's contents into the other), commit and push.",
+        "re-copy it from the latest release zip (each route.ts at its own path — don't paste one file's contents into the other), " +
+        "then confirm on GitHub that src/app/api/profiles/route.ts really exists before you commit and push " +
+        "(a folder deleted but never re-copied is exactly why this probe shows 404). After the deploy, this page must report get: 200.",
       );
     }
   } catch (err) {
@@ -186,10 +196,9 @@ export async function GET(req: Request) {
             "The profile endpoint /api/profiles/<username> is broken in this deployment " +
             (gr.status === 405
               ? "(its deployed module has no GET export). "
-              : "(its deployed route is missing). ") +
+              : "(its deployed route is missing — the src/app/api/profiles folder isn't in your repo at all; re-copy it from the latest release zip and confirm src/app/api/profiles/[username]/route.ts exists on GitHub before pushing). ") +
             "The app heals itself by falling back to /api/directory/<username>, so profile pages keep opening. " +
-            "To repair the original: in your GitHub project folder delete the src/app/api/profiles folder, " +
-            "re-copy it from the latest release zip, commit and push.",
+            "To repair the original: re-copy the folder from the latest release zip, commit and push.",
           );
         }
       }
@@ -201,6 +210,36 @@ export async function GET(req: Request) {
     }
   }
   checks.profilePage = profilePage;
+
+  // ---- shared directory code probe ------------------------------------------
+  // What a 500 from BOTH directory endpoints means: the code they share
+  // (profileSummaries in src/lib/profiles.ts) is failing on THIS deployment's
+  // database stack — the Nov 2026 incident had it working on SQLite (the
+  // preview) while throwing on the host's Postgres. Status probes can't say
+  // WHY, so this check runs the exact shared call directly and catches the
+  // raw error: its name + message turn a mystery 500 into the precise
+  // defect, with no need for the host's function logs. (Current builds carry
+  // a plain-query fallback inside profileSummaries, so this probe normally
+  // reports ok: true even when the database dislikes the fancy single
+  // query — the fallback keeps the community alive and the underlying error
+  // lands in the function logs for later inspection.)
+  let sharedCode: Record<string, unknown> = { skipped: "database unreachable" };
+  if (dbOk) {
+    try {
+      const t0 = Date.now();
+      const { profiles } = await profileSummaries("likes", null, null);
+      sharedCode = { ok: true, profiles: profiles.length, latencyMs: Date.now() - t0 };
+    } catch (err) {
+      const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+      sharedCode = { ok: false, error: raw.split("\n")[0].slice(0, 300) };
+      advice.push(
+        "The directory code itself is failing on this deployment: " +
+        `${sharedCode.error} — this is the raw error behind every community 500. ` +
+        "Copy this exact message when asking for help; the host's function logs will have the full version.",
+      );
+    }
+  }
+  checks.sharedCode = sharedCode;
 
   // Critical health = database reachable + DATABASE_URL set. A missing
   // AUTH_SECRET is degraded-but-working (sessions fall back to a derived key),

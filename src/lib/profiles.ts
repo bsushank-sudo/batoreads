@@ -70,6 +70,56 @@ export function cleanItem(raw: unknown): ItemDTO | null {
   return { id, title, cover, year, mstatus, status, rating, genres, addedAt: new Date(Math.min(ts, Date.now() + 60000)).toISOString() };
 }
 
+/** All directory rows for one page load, two ways.
+ *
+ * Fancy path: a single query — top-4 covers and per-user counts ordered and
+ * counted in SQL (relation `take`, `nulls` ordering). These clauses are
+ * implemented per-connector inside Prisma, and the Nov 2026 incident
+ * proved they can work on SQLite (the preview) while throwing on a hosted
+ * Postgres — leaving BOTH directory endpoints 500 with no mirror to catch
+ * them. Plain path: the two most vanilla queries Prisma can run, with the
+ * top-4 selection and counting done in JavaScript, where every connector
+ * agrees on the semantics. The plain path is deliberately boring — it must
+ * never fail for connector reasons. Fine at community scale (it walks every
+ * shelf); the fancy path scales, the plain path saves the day. */
+async function directoryRowsFancy() {
+  return db.user.findMany({
+    include: {
+      _count: { select: { items: true } },
+      items: {
+        orderBy: [{ rating: { sort: "desc", nulls: "last" } }, { addedAt: "desc" }],
+        take: 4,
+        select: { mangaId: true, title: true, cover: true, rating: true },
+      },
+    },
+  });
+}
+
+type DirRow = Awaited<ReturnType<typeof directoryRowsFancy>>;
+
+async function directoryRowsPlain(): Promise<DirRow> {
+  const [rows, items] = await Promise.all([db.user.findMany(), db.item.findMany()]);
+  const byUser = new Map<number, typeof items>();
+  for (const it of items) {
+    const list = byUser.get(it.userId);
+    if (list) list.push(it);
+    else byUser.set(it.userId, [it]);
+  }
+  return rows.map(u => {
+    const mine = byUser.get(u.id) ?? [];
+    // top-4 by rating (unrated last), ties newest-first — exactly what the
+    // SQL `nulls: "last"` clause orders, computed where it can't differ.
+    const top = [...mine]
+      .sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1) || b.addedAt.getTime() - a.addedAt.getTime())
+      .slice(0, 4);
+    return {
+      ...u,
+      _count: { items: mine.length },
+      items: top.map(i => ({ mangaId: i.mangaId, title: i.title, cover: i.cover, rating: i.rating })),
+    };
+  });
+}
+
 /** All profile summaries (with top covers + viewer like state), sorted.
  *
  *  `genre` filters the community by taste: a genre from the shared vocabulary
@@ -88,16 +138,15 @@ export async function profileSummaries(
     const rows = await db.like.findMany({ where: { giverId: viewerId }, select: { receiverId: true } });
     for (const r of rows) liked.add(r.receiverId);
   }
-  const users = await db.user.findMany({
-    include: {
-      _count: { select: { items: true } },
-      items: {
-        orderBy: [{ rating: { sort: "desc", nulls: "last" } }, { addedAt: "desc" }],
-        take: 4,
-        select: { mangaId: true, title: true, cover: true, rating: true },
-      },
-    },
-  });
+
+  let users: DirRow;
+  try {
+    users = await directoryRowsFancy();
+  } catch (err) {
+    // The real cause goes to the function logs — the community must not.
+    console.error("[profiles] single-query directory fetch failed — plain-query fallback:", err);
+    users = await directoryRowsPlain();
+  }
 
   // parse each reader's favourites once; keep global counts + viewer's set
   const genresById = new Map<number, string[]>();
