@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { GENRES } from "@/lib/genres";
 import { fetchDirectory } from "./api";
 import { downloadCsv, slug } from "./csv";
 import { useApp } from "./ctx";
@@ -29,10 +30,12 @@ const SORTS = [
 
 type ProfilesRes = { profiles?: ProfileSummary[]; genreCounts?: Record<string, number>; mineCount?: number | null };
 
-/** The taste dropdown: All genres, the viewer's "My taste" shortcut (when
- *  they've picked favourites), then every genre in the community with its
- *  reader count, most popular first. The selected option mirrors into the
- *  trigger, counts included. */
+/** The taste dropdown — always present, whatever the community looks like:
+ *  All genres, the viewer's "My taste" shortcut (when they've picked
+ *  favourites), then the FULL community vocabulary — genres readers already
+ *  wear first (with their counts), the unclaimed ones after (no count shown).
+ *  Picking an unclaimed genre lands on the "be the first to wear this badge"
+ *  empty state, which is a growth loop, not a dead end. */
 function GenreSelect({ value, onValueChange, options, mineCount, triggerCls }: {
   value: string | null; // null = everyone
   onValueChange: (v: string | null) => void;
@@ -54,7 +57,7 @@ function GenreSelect({ value, onValueChange, options, mineCount, triggerCls }: {
         )}
         {options.map(([g, n]) => (
           <SelectItem key={g} value={g}>
-            {g} <span className="text-zinc-500">· {n}</span>
+            {g} {n > 0 && <span className="text-zinc-500">· {n}</span>}
           </SelectItem>
         ))}
       </SelectContent>
@@ -144,16 +147,21 @@ export function DiscoverView() {
       })
       .catch(() => { if (alive) { setError(true); setFail({ status: 0, msg: null }); } });
     return () => { alive = false; };
-  }, [sort, genre, req]);
+    // `user` re-runs the fetch when the session changes mid-visit: signing in
+    // from Discover must bring "My taste", the per-genre counts and the liked
+    // state without a reload (and signing out must drop them again)
+  }, [sort, genre, req, user]);
 
-  // genre options only make sense once someone has favourites picked: show
-  // genres that exist in the community (most popular first), plus the
-  // viewer's own "My taste" shortcut when they've picked favourites
-  const genreOptions = useMemo(
-    () => Object.entries(genreCounts ?? {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])),
-    [genreCounts],
-  );
-  const showGenreSelect = genreOptions.length > 0 || mineCount != null;
+  // every genre in the fixed vocabulary, wearing its live reader count:
+  // claimed genres first (most popular), unclaimed ones after — the dropdown
+  // is always meaningful, even in a community where nobody has picked
+  // favourites yet (picking an unclaimed one shows the "be the first" state)
+  const genreOptions = useMemo<[string, number][]>(() => {
+    const counts = genreCounts ?? {};
+    return GENRES
+      .map(g => [g, counts[g] ?? 0] as [string, number])
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [genreCounts]);
 
   // reader search: username + tagline, client-side over the fetched list —
   // the same privacy story as the shelf search (nothing extra leaves the page)
@@ -227,17 +235,13 @@ export function DiscoverView() {
               className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
             />
           </div>
-          {showGenreSelect && (
-            <GenreSelect value={genre} onValueChange={changeGenre} options={genreOptions} mineCount={mineCount} triggerCls="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex" />
-          )}
+          <GenreSelect value={genre} onValueChange={changeGenre} options={genreOptions} mineCount={mineCount} triggerCls="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex" />
           <SortSelect value={sort} onValueChange={changeSort} triggerCls="hidden w-44 border-zinc-800 bg-zinc-900 sm:flex" />
         </div>
       </StickyControls>
       {/* mobile: the dropdowns live outside the sticky bar so only one row docks */}
-      <div className={cn("grid gap-2 sm:hidden", showGenreSelect ? "grid-cols-2" : "grid-cols-1")}>
-        {showGenreSelect && (
-          <GenreSelect value={genre} onValueChange={changeGenre} options={genreOptions} mineCount={mineCount} triggerCls="w-full border-zinc-800 bg-zinc-900" />
-        )}
+      <div className="grid grid-cols-2 gap-2 sm:hidden">
+        <GenreSelect value={genre} onValueChange={changeGenre} options={genreOptions} mineCount={mineCount} triggerCls="w-full border-zinc-800 bg-zinc-900" />
         <SortSelect value={sort} onValueChange={changeSort} triggerCls="w-full border-zinc-800 bg-zinc-900" />
       </div>
 

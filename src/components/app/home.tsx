@@ -1,37 +1,69 @@
 // Home: the owner's curated shelf — the site's front page — plus community
-// stats and entry points into Discover / Rankings.
+// stats and entry points into Discover / Rankings. The grid carries the same
+// search / sort / genre-dropdown controls as My shelf and every public
+// profile shelf (one shared GenreSelect, see bits.tsx).
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BookOpen, Heart, Plus, Search, Sparkles, Trophy, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { EmptyState, MangaCard, StickyControls } from "./bits";
+import { EmptyState, GenreSelect, MangaCard, StickyControls } from "./bits";
 import { fmtCount, LISTS, listMeta, type ListKey } from "./types";
 
 export function HomeView() {
   const {
-    user, setAuthOpen, setView, openAdd,
+    user, setAuthOpen, setView, openAdd, booted, ensureGenres,
     shelf, shelfOwner, shelfStats, shelfLoading, shelfError, loadShelf,
     my, openDetail,
   } = useApp();
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<"all" | ListKey>("all");
   const [sort, setSort] = useState<"new" | "az">("new");
+  const [genre, setGenre] = useState<string>("all"); // "all" | a vocabulary genre
 
   const myIds = useMemo(() => new Map(my.map(i => [i.id, i])), [my]);
+
+  // genres present on the curated shelf, most common first — powers the
+  // dropdown. Picks still awaiting genre data only show under "All genres".
+  const genreCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of shelf) for (const g of i.genres ?? []) m.set(g, (m.get(g) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [shelf]);
+  // a stale pick (the last {genre} title was removed) must never wedge the
+  // shelf into an unexplained empty grid
+  const effGenre = genre !== "all" && !genreCounts.some(([g]) => g === genre) ? "all" : genre;
 
   const visible = useMemo(() => {
     const needle = q.trim().toLowerCase();
     const filtered = shelf.filter(m =>
-      (tab === "all" || myIds.get(m.id)?.status === tab) && m.title.toLowerCase().includes(needle)
+      (tab === "all" || myIds.get(m.id)?.status === tab)
+      && (effGenre === "all" || (m.genres ?? []).includes(effGenre))
+      && m.title.toLowerCase().includes(needle)
     );
     return sort === "az" ? [...filtered].sort((a, b) => a.title.localeCompare(b.title)) : filtered;
-  }, [shelf, myIds, tab, q, sort]);
+  }, [shelf, myIds, tab, q, sort, effGenre]);
+
+  // The curated shelf's genre filter is powered by the same quiet backfill
+  // that powers My shelf (see ensureGenres): when the owner visits, picks
+  // without genres get tagged — device copy + server mirror. The mirror sync
+  // lands ~700ms after the last commit, so the shelf re-fetches one beat
+  // later and the dropdown's counts go live on this very visit. Guests never
+  // trigger this — only the owner's device can tag the curated picks.
+  useEffect(() => {
+    if (!user?.isAdmin || !booted) return;
+    let alive = true;
+    void ensureGenres().then(() => {
+      if (alive) setTimeout(() => { if (alive) loadShelf(); }, 1500);
+    });
+    return () => { alive = false; };
+  }, [user, booted, ensureGenres, loadShelf]);
 
   const instagram = (
     <a href="https://instagram.com/batoreads" target="_blank" rel="noreferrer" className="font-medium text-orange-400 hover:underline">
@@ -109,6 +141,9 @@ export function HomeView() {
               className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
             />
           </div>
+          {genreCounts.length > 0 && (
+            <GenreSelect value={effGenre} onChange={setGenre} counts={genreCounts} ariaLabel="Filter this shelf by genre" triggerCls="hidden w-40 border-zinc-800 bg-zinc-900 sm:flex" />
+          )}
           <Select value={sort} onValueChange={v => setSort(v as "new" | "az")}>
             <SelectTrigger aria-label="Sort shelf" className="hidden w-40 border-zinc-800 bg-zinc-900 sm:flex">
               <SelectValue />
@@ -120,16 +155,21 @@ export function HomeView() {
           </Select>
         </div>
       </StickyControls>
-      {/* mobile sort lives outside the sticky bar so only one row docks */}
-      <Select value={sort} onValueChange={v => setSort(v as "new" | "az")}>
-        <SelectTrigger aria-label="Sort shelf" className="w-full border-zinc-800 bg-zinc-900 sm:hidden">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent className="border-zinc-800 bg-zinc-900">
-          <SelectItem value="new">Newest first</SelectItem>
-          <SelectItem value="az">A – Z</SelectItem>
-        </SelectContent>
-      </Select>
+      {/* mobile: the filters live outside the sticky bar so only one row docks */}
+      <div className={cn("grid gap-2 sm:hidden", genreCounts.length ? "grid-cols-2" : "grid-cols-1")}>
+        {genreCounts.length > 0 && (
+          <GenreSelect value={effGenre} onChange={setGenre} counts={genreCounts} ariaLabel="Filter this shelf by genre" triggerCls="w-full border-zinc-800 bg-zinc-900" />
+        )}
+        <Select value={sort} onValueChange={v => setSort(v as "new" | "az")}>
+          <SelectTrigger aria-label="Sort shelf" className="w-full border-zinc-800 bg-zinc-900">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="border-zinc-800 bg-zinc-900">
+            <SelectItem value="new">Newest first</SelectItem>
+            <SelectItem value="az">A – Z</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
 
       <Tabs value={tab} onValueChange={v => setTab(v as "all" | ListKey)}>
         <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto rounded-lg border border-zinc-800/70 bg-zinc-900/60 p-1 sm:w-auto">
@@ -183,6 +223,16 @@ export function HomeView() {
           >
             <Button size="sm" className="bg-orange-500 font-semibold text-zinc-950 hover:bg-orange-400" onClick={() => openAdd(q.trim())}>
               <Search className="size-4" /> Not on this shelf? Search all manga
+            </Button>
+          </EmptyState>
+        ) : effGenre !== "all" ? (
+          <EmptyState
+            icon={BookOpen}
+            title={`No ${effGenre} titles on this shelf`}
+            sub="The curator hasn’t picked one yet — try another genre. Titles still waiting for genre data only show under “All genres”."
+          >
+            <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => setGenre("all")}>
+              Show all genres
             </Button>
           </EmptyState>
         ) : (

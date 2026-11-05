@@ -11,7 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { useApp } from "./ctx";
-import { EmptyState, MangaCard, StickyControls } from "./bits";
+import { EmptyState, GenreSelect, MangaCard, StickyControls } from "./bits";
 import { LISTS, type ListKey } from "./types";
 
 function SyncChip() {
@@ -23,32 +23,6 @@ function SyncChip() {
   if (syncState === "synced")
     return <span className="flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"><CheckCircle2 className="size-3" /> Synced — visible to others</span>;
   return <span className="flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900/60 px-2.5 py-1 text-[11px] text-zinc-400"><Cloud className="size-3" /> Saved on this device</span>;
-}
-
-/** The genre dropdown: "All genres" + every genre on the shelf (most common
- *  first, with counts). Rendered once for the desktop sticky bar, once for
- *  the mobile filter row. */
-function GenreSelect({ value, onChange, counts, triggerCls }: {
-  value: string;
-  onChange: (v: string) => void;
-  counts: [string, number][];
-  triggerCls: string;
-}) {
-  return (
-    <Select value={value} onValueChange={onChange}>
-      <SelectTrigger aria-label="Filter by genre" className={triggerCls}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent className="max-h-72 border-zinc-800 bg-zinc-900">
-        <SelectItem value="all">All genres</SelectItem>
-        {counts.map(([g, n]) => (
-          <SelectItem key={g} value={g}>
-            {g} <span className="text-zinc-500">· {n}</span>
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
 }
 
 /** The sort dropdown (same shape as the genre one so they read as a pair). */

@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { GENRES, MAX_GENRES } from "@/lib/genres";
 import { api, deleteProfile, fetchProfile, HIDE_MINE_KEY, mineKeys, norm } from "./api";
 import { useApp } from "./ctx";
-import { Avatar, EmptyState, MangaCard } from "./bits";
+import { Avatar, EmptyState, GenreSelect, MangaCard } from "./bits";
 import { FlagProfileDialog } from "./moderation";
 import {
   ACCENTS, accentOf, fmtCount, isMod, LISTS, listMeta, monthYear, type LibItem, type ListKey, type ProfileSummary,
@@ -144,6 +144,7 @@ export function ProfileView({ username, from }: { username: string; from: "home"
   const [tab, setTab] = useState<"all" | ListKey>("all");
   const [sort, setSort] = useState<"new" | "rating" | "az">("new");
   const [q, setQ] = useState("");
+  const [genre, setGenre] = useState<string>("all"); // "all" | a vocabulary genre
   const [editOpen, setEditOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [req, setReq] = useState(0);
@@ -232,6 +233,17 @@ export function ProfileView({ username, from }: { username: string; from: "home"
   };
 
   const items = data?.items ?? [];
+  // genres present on this shelf, most common first — powers the dropdown
+  // (same shared GenreSelect as the home shelf and My shelf). Titles still
+  // awaiting genre data only show under "All genres".
+  const genreCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of items) for (const g of i.genres ?? []) m.set(g, (m.get(g) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [items]);
+  // a stale pick (e.g. navigating to a shelf without that genre) must never
+  // wedge the grid into an unexplained empty list
+  const effGenre = genre !== "all" && !genreCounts.some(([g]) => g === genre) ? "all" : genre;
   // "Hide mine" matches by id AND normalised title — the same manga can sit on
   // two shelves under different source ids (MangaDex vs AniList vs Kitsu).
   const owned = useMemo(() => mineKeys(my), [my]);
@@ -239,14 +251,16 @@ export function ProfileView({ username, from }: { username: string; from: "home"
     const iOwn = (i: LibItem) => owned.has(i.id) || owned.has(norm(i.title));
     const needle = q.trim().toLowerCase();
     const base = items.filter(i =>
-      (tab === "all" || i.status === tab) && (!needle || i.title.toLowerCase().includes(needle))
+      (tab === "all" || i.status === tab)
+      && (effGenre === "all" || (i.genres ?? []).includes(effGenre))
+      && (!needle || i.title.toLowerCase().includes(needle))
     );
     const hidden = hideMine && !self ? base.filter(iOwn) : [];
     const shown = hideMine && !self ? base.filter(i => !iOwn(i)) : base;
     if (sort === "rating") return { visible: [...shown].sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1)), baseLen: base.length, hiddenInBase: hidden.length };
     if (sort === "az") return { visible: [...shown].sort((a, b) => a.title.localeCompare(b.title)), baseLen: base.length, hiddenInBase: hidden.length };
     return { visible: shown, baseLen: base.length, hiddenInBase: hidden.length }; // newest first (server order)
-  }, [items, tab, q, sort, hideMine, self, owned]);
+  }, [items, tab, q, sort, effGenre, hideMine, self, owned]);
   const everythingHidden = hideMine && !self && baseLen > 0 && baseLen === hiddenInBase;
 
   const completed = items.filter(i => i.status === "completed").length;
@@ -413,16 +427,30 @@ export function ProfileView({ username, from }: { username: string; from: "home"
                 className="border-zinc-800 bg-zinc-900 pl-9 focus-visible:ring-orange-500/30"
               />
             </div>
-            <Select value={sort} onValueChange={v => setSort(v as "new" | "rating" | "az")}>
-              <SelectTrigger aria-label="Sort" className="w-full border-zinc-800 bg-zinc-900 sm:w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="border-zinc-800 bg-zinc-900">
-                <SelectItem value="new">Recently added</SelectItem>
-                <SelectItem value="rating">Best rated</SelectItem>
-                <SelectItem value="az">A – Z</SelectItem>
-              </SelectContent>
-            </Select>
+            {/* phones: the two dropdowns share one row; sm+: `contents` makes
+                them direct flex children next to the search, like the home
+                shelf and My shelf control bars */}
+            <div className={cn("grid gap-2 sm:contents", genreCounts.length ? "grid-cols-2" : "grid-cols-1")}>
+              {genreCounts.length > 0 && (
+                <GenreSelect
+                  value={effGenre}
+                  onChange={setGenre}
+                  counts={genreCounts}
+                  ariaLabel={self ? "Filter your shelf by genre" : `Filter ${data.profile.username}'s shelf by genre`}
+                  triggerCls="w-full border-zinc-800 bg-zinc-900 sm:w-44"
+                />
+              )}
+              <Select value={sort} onValueChange={v => setSort(v as "new" | "rating" | "az")}>
+                <SelectTrigger aria-label="Sort" className="w-full border-zinc-800 bg-zinc-900 sm:w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-zinc-800 bg-zinc-900">
+                  <SelectItem value="new">Recently added</SelectItem>
+                  <SelectItem value="rating">Best rated</SelectItem>
+                  <SelectItem value="az">A – Z</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {!self && (
@@ -514,6 +542,16 @@ export function ProfileView({ username, from }: { username: string; from: "home"
             <EmptyState icon={EyeOff} title="You already have all of this" sub={`Every manga on @${data.profile.username}'s shelf is already on yours — nothing new to discover here.`}>
               <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:border-orange-500/50 hover:bg-orange-500/10 hover:text-orange-300" onClick={() => toggleHideMine(false)}>
                 Show everything
+              </Button>
+            </EmptyState>
+          ) : effGenre !== "all" ? (
+            <EmptyState
+              icon={BookOpen}
+              title={`No ${effGenre} titles on this shelf`}
+              sub={`Nothing here wears the ${effGenre} badge. Try another genre — titles still waiting for genre data only show under “All genres”.`}
+            >
+              <Button size="sm" variant="outline" className="border-zinc-700 bg-transparent hover:bg-zinc-900" onClick={() => setGenre("all")}>
+                Show all genres
               </Button>
             </EmptyState>
           ) : (

@@ -5,6 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, BookOpen, Star, StarHalf } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { accentOf, LISTS, listMeta, type LibItem, type ListKey } from "./types";
 
@@ -133,6 +134,35 @@ export function MangaCard({
 }
 
 export const statusBadgeCls = (key: ListKey) => LISTS.find(l => l.key === key)!.cls;
+
+/** The universal shelf-genre dropdown: "All genres" + every genre that exists
+ *  on the shelf being browsed, most common first with counts. One component
+ *  so the home curated shelf, My shelf and every public profile shelf filter
+ *  in exactly the same words. Each view renders it twice — once for the
+ *  desktop sticky bar, once for the mobile filter row. */
+export function GenreSelect({ value, onChange, counts, triggerCls, ariaLabel = "Filter by genre" }: {
+  value: string; // "all" | a vocabulary genre (see src/lib/genres.ts)
+  onChange: (v: string) => void;
+  counts: [string, number][]; // genres present on the shelf, most common first
+  triggerCls: string;
+  ariaLabel?: string;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger aria-label={ariaLabel} className={triggerCls}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent className="max-h-72 border-zinc-800 bg-zinc-900">
+        <SelectItem value="all">All genres</SelectItem>
+        {counts.map(([g, n]) => (
+          <SelectItem key={g} value={g}>
+            {g} <span className="text-zinc-500">· {n}</span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
 
 /** View header: small-caps eyebrow + title + one-line description. Gives every
  *  view the same typographic rhythm instead of each inventing its own. */

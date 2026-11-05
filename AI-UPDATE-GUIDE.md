@@ -48,6 +48,16 @@ widths.**
 9. **Don't ship sandbox tooling.** `z-ai-web-dev-sdk`, dev logs, test scripts
    etc. are dev-environment only — the release zip builder excludes them; keep
    it that way (see §6).
+10. **Read `UPDATE-POSTMORTEM.md` before shipping any update.** Five Nov 2026
+    incidents (all in the profiles/community routes) came from updates being
+    transferred file-by-file into GitHub — crossed `route.ts` twins, stale
+    leftovers, partial pastes. Non-negotiables from it: transfer **whole
+    folders** (delete-then-copy for `src/app/api/**`), keep the mirror routes
+    under `src/app/api/directory/**` fully self-contained, read route params
+    only via `routeParam()` (never destructure `params`, never add
+    `force-dynamic` to `[username]` routes), and after the human pushes,
+    verify the build stamp + route fingerprints in `/api/health` before
+    calling the update done.
 
 ---
 
