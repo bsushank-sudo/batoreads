@@ -1,5 +1,9 @@
 # BatoReads
 
+[![Live on Vercel](https://img.shields.io/badge/Live%20Demo-Vercel-000000?logo=vercel&logoColor=white)](https://batoreads.vercel.app)
+
+**Live Site:** https://batoreads.vercel.app
+
 A lightweight community manga library built with **Next.js 16**, **React 19**, **TypeScript**, and **Prisma + SQLite**. It stores almost nothing locally — covers, descriptions, and metadata stream on demand from **MangaDex**, **AniList**, and **Kitsu** in parallel.
 
 ## Features
